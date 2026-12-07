@@ -81,6 +81,34 @@
             box-sizing: border-box;
         }
 
+        #display.keyboard-disabled {
+            caret-color: transparent;
+        }
+
+        .caret {
+            position: absolute;
+            width: 2px;
+            border-radius: 1px;
+            background-color: var(--text-color);
+            pointer-events: none;
+            display: none;
+            z-index: 2;
+            animation: caret-blink 1.1s steps(1) infinite;
+        }
+
+        @keyframes caret-blink {
+
+            0%,
+            49% {
+                opacity: 1;
+            }
+
+            50%,
+            100% {
+                opacity: 0;
+            }
+        }
+
         .sound-btn {
             position: absolute;
             bottom: 5px;
@@ -223,6 +251,7 @@
     <div class="calculator">
         <div class="display-container">
             <textarea id="display" placeholder="0" spellcheck="false"></textarea>
+            <div id="caret" class="caret" aria-hidden="true"></div>
             <button class="keyboard-btn" onclick="toggleKeyboard()" title="禁用/启用键盘输入">⌨️</button>
             <button class="sound-btn" onclick="speak()" title="朗读">🔊</button>
         </div>
@@ -276,10 +305,75 @@
 
     <script>
         const display = document.getElementById('display');
+        const displayContainer = document.querySelector('.display-container');
+        const caretEl = document.getElementById('caret');
         let lastExpression = '';
         let lastResult = '';
         let isCalculationDone = false;
         let isKeyboardDisabled = false;
+
+        // 用隐藏的镜像节点测量 textarea 中某个字符偏移对应的坐标（相对 textarea 边框盒）
+        const MIRROR_PROPS = [
+            'direction', 'boxSizing', 'width', 'height', 'overflowX', 'overflowY',
+            'borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth', 'borderStyle',
+            'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft',
+            'fontStyle', 'fontVariant', 'fontWeight', 'fontStretch', 'fontSize', 'fontSizeAdjust',
+            'lineHeight', 'fontFamily', 'textAlign', 'textTransform', 'textIndent', 'textDecoration',
+            'letterSpacing', 'wordSpacing', 'tabSize'
+        ];
+
+        function getCaretCoordinates(position) {
+            const computed = window.getComputedStyle(display);
+            const mirror = document.createElement('div');
+            const style = mirror.style;
+
+            MIRROR_PROPS.forEach((prop) => { style[prop] = computed[prop]; });
+            style.position = 'absolute';
+            style.visibility = 'hidden';
+            style.top = '0';
+            style.left = '-9999px';
+            style.whiteSpace = 'pre-wrap';
+            style.wordWrap = 'break-word';
+            style.overflow = 'hidden';
+
+            mirror.textContent = display.value.substring(0, position);
+            const span = document.createElement('span');
+            span.textContent = display.value.substring(position) || '\u200b';
+            mirror.appendChild(span);
+            document.body.appendChild(mirror);
+
+            const coords = {
+                top: span.offsetTop + (parseInt(computed.borderTopWidth, 10) || 0),
+                left: span.offsetLeft + (parseInt(computed.borderLeftWidth, 10) || 0),
+                height: parseInt(computed.lineHeight, 10) || 0
+            };
+
+            document.body.removeChild(mirror);
+            return coords;
+        }
+
+        // 键盘被禁用时（readonly 状态下原生光标通常不显示），用自绘光标标出输入位置
+        function refreshCaret() {
+            if (!isKeyboardDisabled) {
+                caretEl.style.display = 'none';
+                return;
+            }
+
+            const position = display.selectionStart == null ? display.value.length : display.selectionStart;
+            const coords = getCaretCoordinates(position);
+            const computed = window.getComputedStyle(display);
+            const fontSize = parseFloat(computed.fontSize) || 24;
+            const lineHeight = coords.height || fontSize * 1.5;
+            const caretHeight = Math.min(lineHeight, fontSize * 1.2);
+
+            const displayRect = display.getBoundingClientRect();
+            const containerRect = displayContainer.getBoundingClientRect();
+
+            caretEl.style.height = caretHeight + 'px';
+            caretEl.style.left = (displayRect.left - containerRect.left + coords.left - display.scrollLeft) + 'px';
+            caretEl.style.top = (displayRect.top - containerRect.top + coords.top - display.scrollTop + (lineHeight - caretHeight) / 2) + 'px';
+            caretEl.style.display = 'block';
+        }
 
         // Keep focus on display after button clicks (unless it's a specific interaction)
         document.querySelector('.keypad').addEventListener('mousedown', (e) => {
@@ -301,6 +395,7 @@
 
             // Trigger auto-scroll or just focus
             display.focus();
+            refreshCaret();
         }
 
         function insertFunc(func) {
@@ -311,6 +406,7 @@
             display.value = '';
             resetCalcState();
             display.focus();
+            refreshCaret();
         }
 
         function deleteChar() {
@@ -331,6 +427,7 @@
                 display.selectionStart = display.selectionEnd = start;
             }
             display.focus();
+            refreshCaret();
         }
 
         function moveCursor(direction) {
@@ -348,6 +445,7 @@
                 }
             }
             display.focus();
+            refreshCaret();
         }
 
         function calculate() {
@@ -545,6 +643,7 @@
                 isCalculationDone = false;
             }
             display.focus();
+            refreshCaret();
         }
 
         function speak() {
@@ -601,6 +700,7 @@
             window.speechSynthesis.speak(utterance);
 
             display.focus();
+            refreshCaret();
         }
 
         // Reset flags on input
@@ -643,35 +743,68 @@
         });
 
         // Toggle Keyboard Input
-        function toggleKeyboard() {
+        function setKeyboardDisabled(disabled) {
             const btn = document.querySelector('.keyboard-btn');
-            isKeyboardDisabled = !isKeyboardDisabled;
+            isKeyboardDisabled = disabled;
 
-            if (!isKeyboardDisabled) {
+            if (disabled) {
+                // Disable keyboard
+                // JS keydown 拦截只能挡物理键盘；移动端真正弹虚拟键盘的是「聚焦可编辑控件」，
+                // 所以必须用 readonly + inputmode=none 撤掉可编辑性，再用自绘光标标出输入位置
+                display.readOnly = true;
+                display.setAttribute('inputmode', 'none');
+                display.classList.add('keyboard-disabled');
+                btn.classList.add('disabled');
+                btn.title = "启用键盘输入";
+            } else {
                 // Enable keyboard
                 display.readOnly = false;
                 display.removeAttribute('inputmode');
+                display.classList.remove('keyboard-disabled');
                 btn.classList.remove('disabled');
                 btn.title = "禁用键盘输入";
-            } else {
-                // Disable keyboard
-                // JS keydown 拦截只能挡物理键盘；移动端真正弹虚拟键盘的是「聚焦可编辑控件」，
-                // 所以必须用 readonly + inputmode=none 撤掉可编辑性，focus 本身仍然保留（光标可用）
-                display.readOnly = true;
-                display.setAttribute('inputmode', 'none');
-                btn.classList.add('disabled');
-                btn.title = "启用键盘输入";
+                caretEl.style.display = 'none';
             }
-            // Always keep focus to show cursor
+        }
+
+        function toggleKeyboard() {
+            setKeyboardDisabled(!isKeyboardDisabled);
+            // Always keep focus so the native cursor takes over when re-enabled
             display.focus();
+            refreshCaret();
         }
 
-        // 页面加载时不自动聚焦，避免移动端一进页面就弹出虚拟键盘
+        // 光标位置变化时同步自绘光标
+        ['input', 'keyup', 'click', 'select', 'scroll', 'focus'].forEach((eventName) => {
+            display.addEventListener(eventName, () => {
+                if (eventName === 'click') {
+                    // 点击后浏览器会先更新选区，延后一帧再测量
+                    setTimeout(refreshCaret, 0);
+                } else {
+                    refreshCaret();
+                }
+            });
+        });
+
+        document.addEventListener('selectionchange', () => {
+            if (document.activeElement === display) refreshCaret();
+        });
+
+        window.addEventListener('resize', refreshCaret);
+        window.addEventListener('load', refreshCaret);
+
+        // 移动端默认禁用键盘（避免一聚焦就弹虚拟键盘），用自绘光标指示输入位置
         function isTouchDevice() {
-            return window.matchMedia && window.matchMedia('(hover: none)').matches;
+            if (!window.matchMedia) return false;
+            return window.matchMedia('(hover: none)').matches
+                || window.matchMedia('(pointer: coarse)').matches;
         }
 
-        if (!isTouchDevice()) {
+        if (isTouchDevice()) {
+            setKeyboardDisabled(true);
+            display.setSelectionRange(display.value.length, display.value.length);
+            refreshCaret();
+        } else {
             window.onload = () => {
                 display.focus();
             };
