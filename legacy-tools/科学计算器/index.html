@@ -3,815 +3,154 @@
 
 <head>
     <meta charset="UTF-8">
-  <meta name="description" content="科学计算器 — 简洁好用的科学计算器">
-  <link rel="canonical" href="https://edu.oscarstudio.cn/%E7%A7%91%E5%AD%A6%E8%AE%A1%E7%AE%97%E5%99%A8/">
-  <meta property="og:type" content="website">
-  <meta property="og:site_name" content="Oscar Studio 教学工具">
-  <meta property="og:title" content="科学计算器 | Oscar Studio 教学工具">
-  <meta property="og:description" content="科学计算器 — 简洁好用的科学计算器">
-  <meta property="og:url" content="https://edu.oscarstudio.cn/%E7%A7%91%E5%AD%A6%E8%AE%A1%E7%AE%97%E5%99%A8/">
-  <meta property="og:image" content="https://edu.oscarstudio.cn/logo.png">
-<script defer src="https://analytics.oscarstudio.cn/script.js"
+    <meta name="description" content="支持实时预览、角度制切换、科学函数和历史记录的在线科学计算器。">
+    <link rel="canonical" href="https://edu.oscarstudio.cn/%E7%A7%91%E5%AD%A6%E8%AE%A1%E7%AE%97%E5%99%A8/">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Oscar Studio 教学工具">
+    <meta property="og:title" content="科学计算器 | Oscar Studio 教学工具">
+    <meta property="og:description" content="支持实时预览、角度制切换、科学函数和历史记录的在线科学计算器。">
+    <meta property="og:url" content="https://edu.oscarstudio.cn/%E7%A7%91%E5%AD%A6%E8%AE%A1%E7%AE%97%E5%99%A8/">
+    <meta property="og:image" content="https://edu.oscarstudio.cn/logo.png">
+    <script defer src="https://analytics.oscarstudio.cn/script.js"
         data-website-id="6a75f3bd-26d3-4d27-acbf-282f408254da"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>科学计算器 | Oscar Studio 教学工具</title>
     <link rel="stylesheet" href="../_shared/design-tokens.css">
     <script src="../_shared/tool-header.js"></script>
-    <script src="../_shared/theme-tokens.js"></script>
-    <style>
-        :root {
-            --transition: all 0.3s ease;
-
-            /* Mapped Variables */
-            --panel-color: var(--card-bg);
-            --button-bg: var(--surface-soft);
-            --button-border: var(--hairline);
-            --button-hover: var(--surface-cream-strong);
-            --button-active: var(--hairline);
-            --operator-color: var(--secondary-color);
-        }
-
-        body {
-            background-color: var(--bg-color);
-            color: var(--text-color);
-            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-            display: flex;
-            flex-direction: column;
-            justify-content: center;
-            align-items: center;
-            min-height: 100vh;
-            margin: 0;
-            box-sizing: border-box;
-        }
-
-        .calculator {
-            background-color: var(--panel-color);
-            border-radius: 12px;
-            box-shadow: var(--card-shadow);
-            border: var(--card-border);
-            width: 400px;
-            max-width: 95vw;
-            overflow: hidden;
-            display: flex;
-            flex-direction: column;
-        }
-
-        /* Display Area */
-        .display-container {
-            padding: 20px;
-            background-color: rgba(0, 0, 0, 0.3);
-            position: relative;
-        }
-
-        #display {
-            width: 100%;
-            height: 120px;
-            background-color: transparent;
-            border: none;
-            color: var(--text-color);
-            font-size: 24px;
-            font-family: 'Consolas', 'Monaco', monospace;
-            resize: none;
-            outline: none;
-            text-align: right;
-            line-height: 1.5;
-            padding: 0;
-            padding-bottom: 30px;
-            /* Space for sound button */
-            box-sizing: border-box;
-        }
-
-        #display.keyboard-disabled {
-            caret-color: transparent;
-        }
-
-        .caret {
-            position: absolute;
-            width: 2px;
-            border-radius: 1px;
-            background-color: var(--text-color);
-            pointer-events: none;
-            display: none;
-            z-index: 2;
-            animation: caret-blink 1.1s steps(1) infinite;
-        }
-
-        @keyframes caret-blink {
-
-            0%,
-            49% {
-                opacity: 1;
-            }
-
-            50%,
-            100% {
-                opacity: 0;
-            }
-        }
-
-        .sound-btn {
-            position: absolute;
-            bottom: 5px;
-            right: 5px;
-            background: none;
-            border: none;
-            color: #666;
-            font-size: 20px;
-            cursor: pointer;
-            padding: 5px;
-            transition: color 0.2s;
-            height: auto;
-            width: auto;
-        }
-
-        .sound-btn:hover {
-            color: #fff;
-            background-color: transparent;
-        }
-
-        .keyboard-btn {
-            position: absolute;
-            bottom: 5px;
-            right: 40px;
-            /* Positioned to the left of sound-btn */
-            background: none;
-            border: none;
-            color: #666;
-            font-size: 20px;
-            cursor: pointer;
-            padding: 5px;
-            transition: color 0.2s;
-            height: auto;
-            width: auto;
-        }
-
-        .keyboard-btn:hover {
-            color: #fff;
-        }
-
-        .keyboard-btn.disabled {
-            color: #ff6b6b;
-            /* Red when disabled */
-            text-decoration: line-through;
-        }
-
-        /* Input/Keypad Area */
-        .keypad {
-            padding: 15px;
-            display: grid;
-            grid-template-columns: repeat(5, 1fr);
-            gap: 10px;
-        }
-
-        button {
-            border: 1px solid var(--button-border);
-            border-radius: 6px;
-            height: 50px;
-            font-size: 16px;
-            font-weight: 600;
-            cursor: pointer;
-            transition: var(--transition);
-            color: #8b949e;
-            /* Muted text default */
-            background-color: var(--button-bg);
-            user-select: none;
-        }
-
-        button:hover {
-            border-color: var(--secondary-color);
-            color: var(--secondary-color);
-            transform: translateY(-2px);
-        }
-
-        button:active {
-            transform: scale(0.96);
-        }
-
-        /* Specific Button Styles */
-        .btn-num {
-            background-color: var(--button-bg);
-            color: var(--text-color);
-        }
-
-        .btn-op {
-            background-color: rgba(42, 92, 170, 0.1);
-            /* Slight primary tint */
-            color: var(--secondary-color);
-            border-color: var(--primary-color);
-        }
-
-        .btn-op:hover {
-            background-color: var(--primary-color);
-            color: white;
-        }
-
-        .btn-func {
-            font-size: 14px;
-            font-style: italic;
-        }
-
-        .btn-control {
-            color: #ff6b6b;
-            border-color: #ff6b6b;
-        }
-
-        .btn-control:hover {
-            background-color: #ff6b6b;
-            color: white;
-            border-color: #ff6b6b;
-        }
-
-        .btn-equal {
-            background: linear-gradient(135deg, var(--primary-color), var(--secondary-color));
-            color: white;
-            border: none;
-            grid-column: span 1;
-        }
-
-        .btn-equal:hover {
-            opacity: 0.9;
-            color: white;
-            border: none;
-            /* Override default hover border */
-            box-shadow: 0 0 10px rgba(0, 229, 255, 0.4);
-        }
-
-        .btn-arrow {
-            font-size: 20px;
-        }
-    </style>
-
-<script charset="UTF-8" id="LA_COLLECT" src="//sdk.51.la/js-sdk-pro.min.js"></script>
-<script>LA.init({id:"3ObMo9NLgqBCvJ53",ck:"3ObMo9NLgqBCvJ53"})</script>
-</head>
-
-
-<body>
-
-    <div class="calculator">
-        <div class="display-container">
-            <textarea id="display" placeholder="0" spellcheck="false"></textarea>
-            <div id="caret" class="caret" aria-hidden="true"></div>
-            <button class="keyboard-btn" onclick="toggleKeyboard()" title="禁用/启用键盘输入">⌨️</button>
-            <button class="sound-btn" onclick="speak()" title="朗读">🔊</button>
-        </div>
-        <div class="keypad">
-            <!-- Row 1 -->
-            <button class="btn-func" onclick="insertFunc('sin(')">sin</button>
-            <button class="btn-func" onclick="insertFunc('cos(')">cos</button>
-            <button class="btn-func" onclick="insertFunc('tan(')">tan</button>
-            <button class="btn-control" onclick="clearDisplay()">AC</button>
-            <button class="btn-control" onclick="deleteChar()">DEL</button>
-
-            <!-- Row 2 -->
-            <button class="btn-func" onclick="insertFunc('log(')">log</button>
-            <button class="btn-func" onclick="insertFunc('ln(')">ln</button>
-            <button class="btn-op" onclick="insert('(')">(</button>
-            <button class="btn-op" onclick="insert(')')">)</button>
-            <button class="btn-op" onclick="insert('^')">^</button>
-
-            <!-- Row 3 -->
-            <button class="btn-func" onclick="insertFunc('sqrt(')">√</button>
-            <button class="btn-num" onclick="insert('7')">7</button>
-            <button class="btn-num" onclick="insert('8')">8</button>
-            <button class="btn-num" onclick="insert('9')">9</button>
-            <button class="btn-op" onclick="insert('/')">÷</button>
-
-            <!-- Row 4 -->
-            <button class="btn-func" onclick="insert('PI')">π</button>
-            <button class="btn-num" onclick="insert('4')">4</button>
-            <button class="btn-num" onclick="insert('5')">5</button>
-            <button class="btn-num" onclick="insert('6')">6</button>
-            <button class="btn-op" onclick="insert('*')">×</button>
-
-            <!-- Row 5 -->
-            <button class="btn-func" onclick="insert('E')">e</button>
-            <button class="btn-num" onclick="insert('1')">1</button>
-            <button class="btn-num" onclick="insert('2')">2</button>
-            <button class="btn-num" onclick="insert('3')">3</button>
-            <button class="btn-op" onclick="insert('-')">-</button>
-
-            <!-- Row 6 -->
-            <button class="btn-arrow" onclick="moveCursor(-1)">←</button>
-            <button class="btn-arrow" onclick="moveCursor(1)">→</button>
-            <button class="btn-num" onclick="insert('0')">0</button>
-            <button class="btn-num" onclick="insert('.')">.</button>
-            <button class="btn-op" onclick="insert('+')">+</button>
-
-            <!-- Row 7 (Full width equal) -->
-            <button class="btn-equal" style="grid-column: span 5;" onclick="calculate()">=</button>
-        </div>
-    </div>
-
+    <link rel="stylesheet" href="calculator.css">
+    <script type="module" src="calculator.js"></script>
+    <script charset="UTF-8" id="LA_COLLECT" src="//sdk.51.la/js-sdk-pro.min.js" defer></script>
     <script>
-        const display = document.getElementById('display');
-        const displayContainer = document.querySelector('.display-container');
-        const caretEl = document.getElementById('caret');
-        let lastExpression = '';
-        let lastResult = '';
-        let isCalculationDone = false;
-        let isKeyboardDisabled = false;
-
-        // 用隐藏的镜像节点测量 textarea 中某个字符偏移对应的坐标（相对 textarea 边框盒）
-        const MIRROR_PROPS = [
-            'direction', 'boxSizing', 'width', 'height', 'overflowX', 'overflowY',
-            'borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth', 'borderStyle',
-            'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft',
-            'fontStyle', 'fontVariant', 'fontWeight', 'fontStretch', 'fontSize', 'fontSizeAdjust',
-            'lineHeight', 'fontFamily', 'textAlign', 'textTransform', 'textIndent', 'textDecoration',
-            'letterSpacing', 'wordSpacing', 'tabSize'
-        ];
-
-        function getCaretCoordinates(position) {
-            const computed = window.getComputedStyle(display);
-            const mirror = document.createElement('div');
-            const style = mirror.style;
-
-            MIRROR_PROPS.forEach((prop) => { style[prop] = computed[prop]; });
-            style.position = 'absolute';
-            style.visibility = 'hidden';
-            style.top = '0';
-            style.left = '-9999px';
-            style.whiteSpace = 'pre-wrap';
-            style.wordWrap = 'break-word';
-            style.overflow = 'hidden';
-
-            mirror.textContent = display.value.substring(0, position);
-            const span = document.createElement('span');
-            span.textContent = display.value.substring(position) || '\u200b';
-            mirror.appendChild(span);
-            document.body.appendChild(mirror);
-
-            const coords = {
-                top: span.offsetTop + (parseInt(computed.borderTopWidth, 10) || 0),
-                left: span.offsetLeft + (parseInt(computed.borderLeftWidth, 10) || 0),
-                height: parseInt(computed.lineHeight, 10) || 0
-            };
-
-            document.body.removeChild(mirror);
-            return coords;
-        }
-
-        // 键盘被禁用时（readonly 状态下原生光标通常不显示），用自绘光标标出输入位置
-        function refreshCaret() {
-            if (!isKeyboardDisabled) {
-                caretEl.style.display = 'none';
-                return;
-            }
-
-            const position = display.selectionStart == null ? display.value.length : display.selectionStart;
-            const coords = getCaretCoordinates(position);
-            const computed = window.getComputedStyle(display);
-            const fontSize = parseFloat(computed.fontSize) || 24;
-            const lineHeight = coords.height || fontSize * 1.5;
-            const caretHeight = Math.min(lineHeight, fontSize * 1.2);
-
-            const displayRect = display.getBoundingClientRect();
-            const containerRect = displayContainer.getBoundingClientRect();
-
-            caretEl.style.height = caretHeight + 'px';
-            caretEl.style.left = (displayRect.left - containerRect.left + coords.left - display.scrollLeft) + 'px';
-            caretEl.style.top = (displayRect.top - containerRect.top + coords.top - display.scrollTop + (lineHeight - caretHeight) / 2) + 'px';
-            caretEl.style.display = 'block';
-        }
-
-        // Keep focus on display after button clicks (unless it's a specific interaction)
-        document.querySelector('.keypad').addEventListener('mousedown', (e) => {
-            if (e.target.tagName === 'BUTTON') {
-                e.preventDefault(); // Prevents focus loss from text area
-            }
+        document.addEventListener('DOMContentLoaded', () => {
+            window.LA?.init({id: "3ObMo9NLgqBCvJ53", ck: "3ObMo9NLgqBCvJ53"});
         });
-
-        function insert(value) {
-            resetCalcState();
-            const start = display.selectionStart;
-            const end = display.selectionEnd;
-            const text = display.value;
-
-            display.value = text.substring(0, start) + value + text.substring(end);
-
-            // Move cursor after inserted text
-            display.selectionStart = display.selectionEnd = start + value.length;
-
-            // Trigger auto-scroll or just focus
-            display.focus();
-            refreshCaret();
-        }
-
-        function insertFunc(func) {
-            insert(func);
-        }
-
-        function clearDisplay() {
-            display.value = '';
-            resetCalcState();
-            display.focus();
-            refreshCaret();
-        }
-
-        function deleteChar() {
-            resetCalcState();
-            const start = display.selectionStart;
-            const end = display.selectionEnd;
-            const text = display.value;
-
-            if (start === end) {
-                // No selection
-                if (start > 0) {
-                    display.value = text.substring(0, start - 1) + text.substring(end);
-                    display.selectionStart = display.selectionEnd = start - 1;
-                }
-            } else {
-                // Selection exists
-                display.value = text.substring(0, start) + text.substring(end);
-                display.selectionStart = display.selectionEnd = start;
-            }
-            display.focus();
-            refreshCaret();
-        }
-
-        function moveCursor(direction) {
-            const start = display.selectionStart;
-            const end = display.selectionEnd;
-
-            if (start !== end) {
-                // If text is selected, collapse to left or right depending on direction
-                if (direction < 0) display.selectionStart = display.selectionEnd = start;
-                else display.selectionStart = display.selectionEnd = end;
-            } else {
-                const newPos = start + direction;
-                if (newPos >= 0 && newPos <= display.value.length) {
-                    display.selectionStart = display.selectionEnd = newPos;
-                }
-            }
-            display.focus();
-            refreshCaret();
-        }
-
-        function calculate() {
-            // Get all lines
-            let lines = display.value.split('\n');
-            let lastLine = '';
-
-            // Find the last non-empty line to evaluate
-            for (let i = lines.length - 1; i >= 0; i--) {
-                if (lines[i].trim() !== '') {
-                    lastLine = lines[i];
-                    break;
-                }
-            }
-
-            if (!lastLine) return;
-
-            // Strip leading '=' or whitespace if user is chaining e.g. "= 5" + "+ 2"
-            let expression = lastLine.replace(/^\s*=\s*/, '');
-
-            if (!expression) return;
-            // ===== 安全数学表达式求值 =====
-            // 词法分析：将输入字符串拆分为 token（数字、运算符、函数名、括号）
-            function tokenizeMath(expr) {
-                const tokens = [];
-                let i = 0;
-                while (i < expr.length) {
-                    const ch = expr[i];
-                    if (/\s/.test(ch)) { i++; continue; }
-                    if (/[0-9.]/.test(ch)) {
-                        let j = i;
-                        while (j < expr.length && /[0-9.]/.test(expr[j])) j++;
-                        tokens.push({ type: 'num', value: parseFloat(expr.slice(i, j)) });
-                        i = j;
-                        continue;
-                    }
-                    if (/[+\-*/^(),%]/.test(ch)) {
-                        tokens.push({ type: 'op', value: ch });
-                        i++;
-                        continue;
-                    }
-                    if (/[a-zA-Zπ]/.test(ch)) {
-                        let j = i;
-                        while (j < expr.length && /[a-zA-Z0-9]/.test(expr[j])) j++;
-                        const name = expr.slice(i, j);
-                        tokens.push({ type: 'name', value: name });
-                        i = j;
-                        continue;
-                    }
-                    throw new Error('Unexpected char: ' + ch);
-                }
-                return tokens;
-            }
-
-            // 递归下降解析：实现运算符优先级和一元负号
-            class MathParser {
-                constructor(tokens) { this.tokens = tokens; this.pos = 0; }
-                peek() { return this.tokens[this.pos]; }
-                consume() { return this.tokens[this.pos++]; }
-                parse() {
-                    if (this.tokens.length === 0) throw new Error('Empty');
-                    const result = this.parseExpr();
-                    if (this.pos < this.tokens.length) throw new Error('Unexpected token');
-                    return result;
-                }
-                parseExpr() {
-                    let left = this.parseTerm();
-                    while (this.pos < this.tokens.length) {
-                        const t = this.peek();
-                        if (t.type !== 'op' || (t.value !== '+' && t.value !== '-')) break;
-                        this.consume();
-                        const right = this.parseTerm();
-                        left = (t.value === '+') ? left + right : left - right;
-                    }
-                    return left;
-                }
-                parseTerm() {
-                    let left = this.parseFactor();
-                    while (this.pos < this.tokens.length) {
-                        const t = this.peek();
-                        if (t.type !== 'op') break;
-                        if (!['*', '/', '%'].includes(t.value)) break;
-                        this.consume();
-                        const right = this.parseFactor();
-                        if (t.value === '*') left = left * right;
-                        else if (t.value === '/') {
-                            if (right === 0) throw new Error('Div by 0');
-                            left = left / right;
-                        } else left = left % right;
-                    }
-                    return left;
-                }
-                parseFactor() {
-                    let left = this.parseUnary();
-                    while (this.pos < this.tokens.length) {
-                        const t = this.peek();
-                        if (t.type !== 'op' || t.value !== '^') break;
-                        this.consume();
-                        const right = this.parseUnary();
-                        left = Math.pow(left, right);
-                    }
-                    return left;
-                }
-                parseUnary() {
-                    const t = this.peek();
-                    if (t && t.type === 'op' && t.value === '-') {
-                        this.consume();
-                        return -this.parseUnary();
-                    }
-                    if (t && t.type === 'op' && t.value === '+') {
-                        this.consume();
-                        return this.parseUnary();
-                    }
-                    return this.parseAtom();
-                }
-                parseAtom() {
-                    const t = this.consume();
-                    if (t.type === 'num') return t.value;
-                    if (t.type === 'op' && t.value === '(') {
-                        const v = this.parseExpr();
-                        const close = this.consume();
-                        if (!close || close.type !== 'op' || close.value !== ')') throw new Error('Missing )');
-                        return v;
-                    }
-                    if (t.type === 'name') {
-                        const next = this.peek();
-                        if (next && next.type === 'op' && next.value === '(') {
-                            this.consume();
-                            const arg = this.parseExpr();
-                            const close = this.consume();
-                            if (!close || close.value !== ')') throw new Error('Missing )');
-                            const fname = t.value;
-                            if (fname === 'sin') return Math.sin(arg);
-                            if (fname === 'cos') return Math.cos(arg);
-                            if (fname === 'tan') return Math.tan(arg);
-                            if (fname === 'log') return Math.log10(arg);
-                            if (fname === 'ln') return Math.log(arg);
-                            if (fname === 'sqrt') return Math.sqrt(arg);
-                            if (fname === 'abs') return Math.abs(arg);
-                            throw new Error('Unknown function: ' + fname);
-                        }
-                        // 常量
-                        if (t.value === 'π' || t.value === 'PI') return Math.PI;
-                        if (t.value === 'E') return Math.E;
-                        throw new Error('Unknown name: ' + t.value);
-                    }
-                    throw new Error('Unexpected token');
-                }
-            }
-
-            function safeEval(expr) {
-                const normalized = expr
-                    .replace(/×/g, '*')
-                    .replace(/÷/g, '/')
-                    .replace(/π/g, 'PI'); // 保留 PI 标识
-                const tokens = tokenizeMath(normalized);
-                const parser = new MathParser(tokens);
-                const result = parser.parse();
-                if (!Number.isFinite(result)) throw new Error('Invalid result');
-                return result;
-            }
-            // ===== 安全求值结束 =====
-
-
-
-            // Store original expression for reading
-            lastExpression = expression;
-
-            // 安全数学表达式求值：使用词法分析 + 递归下降解析器
-            // 使用词法分析 + 递归下降的安全求值器（避免 RCE）
-            try {
-                const result = safeEval(expression);
-
-                // Format result
-                let resultStr = result.toString();
-                if (resultStr.length > 15) {
-                    resultStr = parseFloat(result.toFixed(10)).toString(); // Remove trailing zeros
-                }
-
-                // Append result on new line
-                display.value += '\n= ' + resultStr;
-                display.scrollTop = display.scrollHeight; // Auto scroll to bottom
-
-                lastResult = resultStr;
-                isCalculationDone = true;
-
-            } catch (e) {
-                // flash error
-                const oldColor = display.style.color;
-                display.style.color = '#ff6b6b';
-                setTimeout(() => {
-                    display.style.color = oldColor;
-                }, 500);
-
-                isCalculationDone = false;
-            }
-            display.focus();
-            refreshCaret();
-        }
-
-        function speak() {
-            let textToRead = '';
-
-            // Check if we just calculated something and currently showing it (or history)
-            if (isCalculationDone) {
-                // Read specifically the last operation
-                textToRead = lastExpression + " 等于 " + lastResult;
-            } else {
-                // Otherwise read the current line? Or all text?
-                const start = display.selectionStart;
-                const text = display.value;
-
-                if (!text.trim()) return;
-
-                // Heuristic: if text contains newline, read the last non-empty line
-                if (text.includes('\n')) {
-                    let lines = text.split('\n');
-                    for (let i = lines.length - 1; i >= 0; i--) {
-                        if (lines[i].trim()) {
-                            textToRead = lines[i];
-                            break;
-                        }
-                    }
-                } else {
-                    textToRead = text;
-                }
-            }
-
-            // Format for natural reading (Chinese)
-            textToRead = textToRead
-                .replace(/\+/g, '加')
-                .replace(/\-/g, '减')
-                .replace(/\*/g, '乘')
-                .replace(/×/g, '乘')
-                .replace(/\//g, '除')
-                .replace(/÷/g, '除')
-                .replace(/\^/g, '的次方')
-                .replace(/\./g, '点')
-                .replace(/=/g, '等于')
-                .replace(/\(/g, '') // Parens can be awkward
-                .replace(/\)/g, '')
-                .replace(/sin/g, '正弦')
-                .replace(/cos/g, '余弦')
-                .replace(/tan/g, '正切')
-                .replace(/sqrt/g, '根号')
-                .replace(/log/g, '对数')
-                .replace(/ln/g, '自然对数');
-
-            const utterance = new SpeechSynthesisUtterance(textToRead);
-            utterance.lang = 'zh-CN'; // Set language to Chinese
-            window.speechSynthesis.cancel(); // Stop previous
-            window.speechSynthesis.speak(utterance);
-
-            display.focus();
-            refreshCaret();
-        }
-
-        // Reset flags on input
-        function resetCalcState() {
-            isCalculationDone = false;
-        }
-
-        display.addEventListener('input', (e) => {
-            // Although we try to preventDefault on keydown, 'input' can still happen via other means
-            // or if prevention fails.  Strictly ensuring no changes if disabled could be done here:
-            // if (isKeyboardDisabled) { display.value = ...; } 
-
-            resetCalcState();
-        });
-
-        // Keyboard support logic
-        display.addEventListener('keydown', (e) => {
-            // Block normal typing if disabled
-            if (isKeyboardDisabled) {
-                // Allow navigation keys
-                const allowedKeys = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'];
-
-                // Allow shortcuts like Ctrl+C (copy) - often good UX even if disabled
-                if (e.ctrlKey || e.metaKey) return;
-
-                if (!allowedKeys.includes(e.key)) {
-                    e.preventDefault();
-                    // Don't return here if we want to handle visual feedback, but usually just blocking is enough
-                    return;
-                }
-            }
-
-            if (e.key === 'Enter') {
-                e.preventDefault();
-                calculate();
-            } else if (e.key === 'Escape') {
-                clearDisplay();
-            }
-            // Allow arrows and standard input
-        });
-
-        // Toggle Keyboard Input
-        function setKeyboardDisabled(disabled) {
-            const btn = document.querySelector('.keyboard-btn');
-            isKeyboardDisabled = disabled;
-
-            if (disabled) {
-                // Disable keyboard
-                // JS keydown 拦截只能挡物理键盘；移动端真正弹虚拟键盘的是「聚焦可编辑控件」，
-                // 所以必须用 readonly + inputmode=none 撤掉可编辑性，再用自绘光标标出输入位置
-                display.readOnly = true;
-                display.setAttribute('inputmode', 'none');
-                display.classList.add('keyboard-disabled');
-                btn.classList.add('disabled');
-                btn.title = "启用键盘输入";
-            } else {
-                // Enable keyboard
-                display.readOnly = false;
-                display.removeAttribute('inputmode');
-                display.classList.remove('keyboard-disabled');
-                btn.classList.remove('disabled');
-                btn.title = "禁用键盘输入";
-                caretEl.style.display = 'none';
-            }
-        }
-
-        function toggleKeyboard() {
-            setKeyboardDisabled(!isKeyboardDisabled);
-            // Always keep focus so the native cursor takes over when re-enabled
-            display.focus();
-            refreshCaret();
-        }
-
-        // 光标位置变化时同步自绘光标
-        ['input', 'keyup', 'click', 'select', 'scroll', 'focus'].forEach((eventName) => {
-            display.addEventListener(eventName, () => {
-                if (eventName === 'click') {
-                    // 点击后浏览器会先更新选区，延后一帧再测量
-                    setTimeout(refreshCaret, 0);
-                } else {
-                    refreshCaret();
-                }
-            });
-        });
-
-        document.addEventListener('selectionchange', () => {
-            if (document.activeElement === display) refreshCaret();
-        });
-
-        window.addEventListener('resize', refreshCaret);
-        window.addEventListener('load', refreshCaret);
-
-        // 移动端默认禁用键盘（避免一聚焦就弹虚拟键盘），用自绘光标指示输入位置
-        function isTouchDevice() {
-            if (!window.matchMedia) return false;
-            return window.matchMedia('(hover: none)').matches
-                || window.matchMedia('(pointer: coarse)').matches;
-        }
-
-        if (isTouchDevice()) {
-            setKeyboardDisabled(true);
-            display.setSelectionRange(display.value.length, display.value.length);
-            refreshCaret();
-        } else {
-            window.onload = () => {
-                display.focus();
-            };
-        }
     </script>
-    <p><a href="https://beian.miit.gov.cn/" target="_blank">粤ICP备2026012488号-1</a></p>
+</head>
+<body>
+    <main class="workspace" id="workspace">
+        <header class="workspace-heading">
+            <h1>科学计算器</h1>
+            <button type="button" class="toolbar-button" id="history-toggle" aria-expanded="false" aria-controls="history-panel">
+                <span class="clock-icon" aria-hidden="true"></span>历史记录
+            </button>
+        </header>
 
+        <div class="workspace-grid">
+            <section class="calculator" aria-label="计算区">
+                <div class="screen">
+                    <div class="screen-toolbar">
+                        <label for="expression">算式</label>
+                        <span id="brackets"></span>
+                        <button type="button" class="screen-action" id="keyboard" aria-pressed="false" hidden>键盘</button>
+                    </div>
+                    <input type="text" id="expression" spellcheck="false" autocomplete="off" autocapitalize="off"
+                        enterkeyhint="done" aria-describedby="feedback brackets" placeholder="0">
+                    <div class="screen-result">
+                        <div class="readout">
+                            <span id="result-label">结果</span>
+                            <output id="result" for="expression" aria-live="off">0</output>
+                        </div>
+                        <div class="result-actions">
+                            <button type="button" class="screen-action" id="speak" title="朗读结果或算式" aria-label="朗读">朗读</button>
+                            <button type="button" class="screen-action" id="copy" title="复制结果" aria-label="复制结果" disabled>复制</button>
+                        </div>
+                    </div>
+                    <p id="feedback" role="status" aria-live="polite"></p>
+                    <span id="announcement" class="visually-hidden" role="status"></span>
+                </div>
+
+                <div class="controls" id="controls">
+                    <div class="settings">
+                        <div class="angle-switch" role="group" aria-label="角度单位">
+                            <button type="button" data-angle="DEG" title="角度制" aria-label="度 DEG" aria-pressed="true">DEG</button>
+                            <button type="button" data-angle="RAD" title="弧度制" aria-label="弧度 RAD" aria-pressed="false">RAD</button>
+                            <button type="button" data-angle="GRAD" title="百分度制" aria-label="百分度 GRAD" aria-pressed="false">GRAD</button>
+                        </div>
+                        <span class="memory-value" id="memory-value"></span>
+                        <button type="button" class="compact-key" id="scientific-format" data-action="scientific" title="切换科学计数法显示" aria-pressed="false">F–E</button>
+                    </div>
+                    <div class="memory" role="group" aria-label="记忆寄存器">
+                        <button type="button" data-action="memory-clear" title="清除记忆" aria-label="MC 清除记忆">MC</button>
+                        <button type="button" data-action="memory-recall" title="调用记忆" aria-label="MR 调用记忆">MR</button>
+                        <button type="button" data-action="memory-add" title="加到记忆" aria-label="M+ 加到记忆">M+</button>
+                        <button type="button" data-action="memory-subtract" title="从记忆减去" aria-label="M− 从记忆减去">M−</button>
+                        <button type="button" data-action="memory-store" title="存入记忆" aria-label="MS 存入记忆">MS</button>
+                    </div>
+
+                    <div class="function-keys" role="group" aria-label="科学按键">
+                        <button type="button" class="key shift-key" data-action="shift" aria-label="2nd 第二功能" aria-pressed="false">2nd</button>
+                        <button type="button" class="key layer-key" data-layer-key="0"></button>
+                        <button type="button" class="key layer-key" data-layer-key="1"></button>
+                        <button type="button" class="key layer-key" data-layer-key="2"></button>
+                        <button type="button" class="key layer-key" data-layer-key="3"></button>
+                        <button type="button" class="key layer-key" data-layer-key="4"></button>
+                        <button type="button" class="key layer-key" data-layer-key="5"></button>
+                        <button type="button" class="key layer-key" data-layer-key="6"></button>
+                        <button type="button" class="key layer-key" data-layer-key="7"></button>
+                        <button type="button" class="key layer-key" data-layer-key="8"></button>
+                        <button type="button" class="key layer-key" data-layer-key="9"></button>
+                        <button type="button" class="key layer-key" data-layer-key="10"></button>
+                        <button type="button" class="key" data-insert="π" aria-label="π 圆周率">π</button>
+                        <button type="button" class="key" data-insert="e" aria-label="e 自然常数">e</button>
+                        <button type="button" class="key" data-action="exponent" title="输入科学计数法指数，例如 2 EXP 3 = 2000">EXP</button>
+                        <button type="button" class="key layer-key" data-layer-key="11"></button>
+                        <button type="button" class="key layer-key" data-layer-key="12"></button>
+                        <button type="button" class="key" data-insert="," title="参数分隔符" aria-label="逗号">,</button>
+                    </div>
+
+                    <div class="number-keys" role="group" aria-label="数字与基础运算">
+                        <button type="button" class="key control-key" data-insert="(" aria-label="左括号">(</button>
+                        <button type="button" class="key control-key" data-insert=")" aria-label="右括号">)</button>
+                        <button type="button" class="key control-key" data-action="clear-entry" title="清除当前项 · Delete">CE</button>
+                        <button type="button" class="key control-key" data-action="clear" title="清空算式 · Esc">AC</button>
+                        <button type="button" class="key control-key" data-action="backspace" aria-label="退格" title="退格">⌫</button>
+
+                        <button type="button" class="key digit" data-insert="7">7</button>
+                        <button type="button" class="key digit" data-insert="8">8</button>
+                        <button type="button" class="key digit" data-insert="9">9</button>
+                        <button type="button" class="key operator-key" data-insert="÷" aria-label="除">÷</button>
+                        <button type="button" class="key operator-key" data-insert="%" aria-label="百分号">%</button>
+
+                        <button type="button" class="key digit" data-insert="4">4</button>
+                        <button type="button" class="key digit" data-insert="5">5</button>
+                        <button type="button" class="key digit" data-insert="6">6</button>
+                        <button type="button" class="key operator-key" data-insert="×" aria-label="乘">×</button>
+                        <button type="button" class="key operator-key" data-insert=" mod " title="取余" aria-label="mod 取余">mod</button>
+
+                        <button type="button" class="key digit" data-insert="1">1</button>
+                        <button type="button" class="key digit" data-insert="2">2</button>
+                        <button type="button" class="key digit" data-insert="3">3</button>
+                        <button type="button" class="key operator-key" data-insert="−" aria-label="减">−</button>
+                        <button type="button" class="key operator-key" data-insert="Ans" title="上次计算的答案" aria-label="Ans 上次答案">Ans</button>
+
+                        <button type="button" class="key digit" data-action="sign" aria-label="切换正负号">±</button>
+                        <button type="button" class="key digit" data-insert="0">0</button>
+                        <button type="button" class="key digit" data-insert="." aria-label="小数点">.</button>
+                        <button type="button" class="key operator-key" data-insert="+" aria-label="加">+</button>
+                        <button type="button" class="key equal-key" data-action="equals" aria-label="等于">=</button>
+                    </div>
+                </div>
+            </section>
+
+            <aside class="history" id="history-panel" aria-labelledby="history-title" hidden>
+                <header class="history-heading">
+                    <h2 id="history-title" tabindex="-1">历史记录</h2>
+                    <div class="history-actions">
+                        <button type="button" class="toolbar-button" id="clear-history" disabled>清空</button>
+                        <button type="button" class="toolbar-button history-close" id="history-close">收起</button>
+                    </div>
+                </header>
+                <p class="history-empty" id="history-empty">完成计算后，算式和结果会显示在这里。</p>
+                <ol id="history-list"></ol>
+                <p class="history-hint">点击记录，取回算式继续编辑。</p>
+            </aside>
+        </div>
+        <footer class="keyboard-help" aria-label="键盘快捷键">
+            <span><kbd>Enter</kbd> 计算</span>
+            <span><kbd>Esc</kbd> 清空</span>
+            <span><kbd>←</kbd><kbd>→</kbd> 移动光标</span>
+        </footer>
+    </main>
+    <footer class="site-footer"><a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener">粤ICP备2026012488号-1</a></footer>
 </body>
-
 </html>
