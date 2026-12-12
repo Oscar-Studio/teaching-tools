@@ -186,21 +186,6 @@
       "demoFile": "智能点名器/index.html"
     },
     {
-      "id": "class-timer",
-      "name": "课堂倒计时器",
-      "description": "适用于课堂答题、小组讨论等场景的倒计时工具",
-      "tags": [
-        "计时",
-        "课堂"
-      ],
-      "subject": [
-        "通用"
-      ],
-      "icon": "⏱️",
-      "featured": false,
-      "demoFile": "课堂倒计时器/index.html"
-    },
-    {
       "id": "random-group",
       "name": "随机分组器",
       "description": "按组数或每组人数随机分组，支持避免重复搭档、锁定分组、拖拽调整与导出",
@@ -269,11 +254,14 @@
     },
     {
       "id": "stopwatch",
-      "name": "正计时器",
-      "description": "正计时秒表，支持百分秒显示、单圈与累计计时、全屏投影和 CSV 导出",
+      "name": "计时器",
+      "description": "正计时与课堂倒计时自由切换，支持分圈统计、到时提醒和全屏投影",
       "tags": [
         "计时",
-        "秒表"
+        "秒表",
+        "正计时器",
+        "课堂倒计时器",
+        "课堂"
       ],
       "subject": [
         "通用"

@@ -3,13 +3,13 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>正计时器 | Oscar Studio 教学工具</title>
-  <meta name="description" content="正计时秒表，支持百分秒显示、单圈与累计计时、全屏投影和 CSV 导出。">
+  <title>计时器 | Oscar Studio 教学工具</title>
+  <meta name="description" content="正计时与课堂倒计时自由切换，支持分圈统计、到时提醒和全屏投影。">
   <link rel="canonical" href="https://edu.oscarstudio.cn/%E8%AE%A1%E6%97%B6%E5%99%A8/">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Oscar Studio 教学工具">
-  <meta property="og:title" content="正计时器 | Oscar Studio 教学工具">
-  <meta property="og:description" content="正计时秒表，支持百分秒显示、单圈与累计计时、全屏投影和 CSV 导出。">
+  <meta property="og:title" content="计时器 | Oscar Studio 教学工具">
+  <meta property="og:description" content="正计时与课堂倒计时自由切换，支持分圈统计、到时提醒和全屏投影。">
   <meta property="og:url" content="https://edu.oscarstudio.cn/%E8%AE%A1%E6%97%B6%E5%99%A8/">
   <meta property="og:image" content="https://edu.oscarstudio.cn/logo.png">
   <link rel="stylesheet" href="../_shared/design-tokens.css">
@@ -20,10 +20,15 @@
   <script defer src="https://analytics.oscarstudio.cn/script.js" data-website-id="6a75f3bd-26d3-4d27-acbf-282f408254da"></script>
   <script async charset="UTF-8" id="LA_COLLECT" src="//sdk.51.la/js-sdk-pro.min.js" onload="window.LA?.init({id:'3ObMo9NLgqBCvJ53',ck:'3ObMo9NLgqBCvJ53'})"></script>
 </head>
-<body data-mode="idle">
+<body>
   <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute" aria-hidden="true">
     <defs>
+      <symbol id="gear" viewBox="0 0 24 24"><path d="M10 3a2 2 0 0 1 4 0l.5 1.6 2 .9 1.6-.8a2 2 0 0 1 2.8 2.8l-1.1 1.9.7 1.5 1.1.4a2 2 0 0 1 0 3.9l-1.6.4-.9 1.5.6 1.4a2 2 0 0 1-2.8 2.8l-1.9-1-1.4.5-.4 1a2 2 0 0 1-3.9 0L9 20l-1.6-.8-1.5.7a2 2 0 0 1-2.8-2.8l1-2-.7-1.6-1-.4a2 2 0 0 1 0-3.9L4 9l.9-1.7-.7-1.5A2 2 0 0 1 7 3l1.7 1Z" transform="translate(1 1) scale(.9)"/><circle cx="12" cy="12" r="3.2"/></symbol>
+      <symbol id="plus" viewBox="0 0 24 24"><path d="M4 12h16M12 4v16"/></symbol>
+      <symbol id="minus" viewBox="0 0 24 24"><path d="M4 12h16"/></symbol>
       <symbol id="watch" viewBox="0 0 24 24"><circle cx="12" cy="14" r="8.5"/><path d="M10 2h4m-2 0v3M19.5 5l-1.7 1.7M12 14l3-4"/></symbol>
+      <symbol id="glass" viewBox="0 0 24 24"><path d="M5 3h14M5 21h14M6.5 3v3.5c0 2 2.5 4 5.5 5.5s5.5 3.5 5.5 5.5V21m0-18v3.5c0 2-2.5 4-5.5 5.5s-5.5 3.5-5.5 5.5V21M9 18h6"/></symbol>
+      <symbol id="reset" viewBox="0 0 24 24"><path d="M3.5 4v6h6M4 10a8.5 8.5 0 1 1 1.4 7"/></symbol>
       <symbol id="flag" viewBox="0 0 24 24"><path d="M5 21V4c5.5-4 9 4 15 0v11c-6 4-9.5-4-15 0"/></symbol>
       <symbol id="expand" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></symbol>
       <symbol id="shrink" viewBox="0 0 24 24"><path d="M4 9h5V4m6 0v5h5m0 6h-5v5m-6 0v-5H4"/></symbol>
@@ -36,9 +41,13 @@
     <a class="tt-sh-back" href="https://edu.oscarstudio.cn/" aria-label="返回教学工具">
       <svg viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></svg><span>教学工具</span>
     </a>
-    <h1><svg><use href="#watch"/></svg>正计时器</h1>
+    <h1><svg><use href="#watch"/></svg>计时器</h1>
+    <div id="modes" role="group" aria-keyshortcuts="M" aria-label="切换计时模式" title="切换计时模式 (M)">
+      <button id="upTab" aria-pressed="true" aria-controls="stopwatch"><svg><use href="#watch"/></svg>正计时</button>
+      <button id="downTab" aria-pressed="false" aria-controls="downFace"><svg><use href="#glass"/></svg>倒计时</button>
+    </div>
     <button class="icon" id="settingsBtn" aria-label="设置" title="设置" aria-haspopup="dialog">
-      <svg viewBox="0 0 24 24"><path d="M10 3a2 2 0 0 1 4 0l.5 1.6 2 .9 1.6-.8a2 2 0 0 1 2.8 2.8l-1.1 1.9.7 1.5 1.1.4a2 2 0 0 1 0 3.9l-1.6.4-.9 1.5.6 1.4a2 2 0 0 1-2.8 2.8l-1.9-1-1.4.5-.4 1a2 2 0 0 1-3.9 0L9 20l-1.6-.8-1.5.7a2 2 0 0 1-2.8-2.8l1-2-.7-1.6-1-.4a2 2 0 0 1 0-3.9L4 9l.9-1.7-.7-1.5A2 2 0 0 1 7 3l1.7 1Z" transform="translate(1 1) scale(.9)"/><circle cx="12" cy="12" r="3.2"/></svg>
+      <svg><use href="#gear"/></svg>
     </button>
     <button class="icon" id="tt-sh-theme-btn" aria-label="切换主题"></button>
     <button class="icon" id="fullscreenBtn" aria-label="全屏" title="全屏 (F)">
@@ -47,66 +56,142 @@
   </header>
 
   <main>
-    <section class="clock" aria-label="秒表">
-      <div class="status" role="status"><i></i><span id="statusText">准备就绪</span></div>
-      <div id="timerDisplay" role="timer" aria-live="off"><span id="hours">00</span><b>:</b><span id="minutes">00</span><b>:</b><span id="seconds">00</span><span id="fraction">.00</span></div>
-      <div class="scale" aria-hidden="true">
-        <div id="ticks"></div>
-        <div class="needle"></div>
-      </div>
-      <div class="controls">
-        <button id="lapBtn" title="计次 (L)" aria-keyshortcuts="L" disabled><svg><use href="#flag"/></svg>计次</button>
-        <button id="toggleBtn" title="开始 / 暂停 (空格)" aria-keyshortcuts="Space"><svg><use href="#play"/></svg><span>开始</span></button>
-        <button id="resetBtn" title="重置 (R)" aria-keyshortcuts="R" disabled>
-          <svg viewBox="0 0 24 24"><path d="M3.5 4v6h6M4 10a8.5 8.5 0 1 1 1.4 7"/></svg>重置
-        </button>
-      </div>
-      <div id="split" role="status" hidden></div>
-    </section>
-    <section class="records" aria-labelledby="recordsTitle">
-      <div class="records-head">
-        <h2 id="recordsTitle"><svg viewBox="0 0 24 24"><path d="M9 6h12M9 12h12M9 18h12M3 6h1m-1 6h1m-1 6h1"/></svg>计次记录<span id="count">0</span></h2>
-        <button id="exportBtn" disabled title="导出 CSV 文件">
-          <svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4"/></svg>导出
-        </button>
-        <button id="collapseBtn" aria-expanded="true" aria-controls="details" aria-label="收起计次记录">
-          <svg viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></svg>
-        </button>
-      </div>
-      <div id="details">
-        <div class="empty">
-          <svg viewBox="0 0 112 42" aria-hidden="true">
-            <path class="trail" d="M4 30q11-12 26-3t25 5m9 0q10-8 21-4t23-5"/>
-            <circle cx="4" cy="30" r="2"/><circle cx="108" cy="23" r="2"/>
-            <path class="little-flag" d="M55 32V7c8-5 12 5 20 0v15c-8 5-12-5-20 0"/>
-          </svg>
-          <p>计时开始后，点击「计次」记录每圈用时</p>
-        </div>
-        <div class="results" hidden>
-          <div class="table-wrap" tabindex="0" aria-label="计次明细">
-            <table>
-              <thead><tr><th>圈次</th><th>单圈用时</th><th>累计用时</th></tr></thead>
-              <tbody id="laps"></tbody>
-            </table>
+    <div id="stage">
+      <div id="stopwatch" class="face" data-mode="idle">
+        <section class="clock" aria-label="正计时">
+          <div class="status" role="status"><i></i><span id="statusText">准备就绪</span></div>
+          <div class="display" id="timerDisplay" role="timer" aria-live="off"><span id="hours">00</span><b>:</b><span id="minutes">00</span><b>:</b><span id="seconds">00</span><span id="fraction" class="fraction">.00</span></div>
+          <div class="scale" aria-hidden="true">
+            <div id="ticks"></div>
+            <div class="needle"></div>
           </div>
-          <div class="average">平均用时 <strong id="average"></strong></div>
-        </div>
+          <div class="controls">
+            <button id="lapBtn" title="计次 (L)" aria-keyshortcuts="L" disabled><svg><use href="#flag"/></svg>计次</button>
+            <button id="toggleBtn" class="primary" title="开始 / 暂停 (空格)" aria-keyshortcuts="Space"><svg><use href="#play"/></svg><span>开始</span></button>
+            <button id="resetBtn" title="重置 (R)" aria-keyshortcuts="R" disabled>
+              <svg><use href="#reset"/></svg>重置
+            </button>
+          </div>
+          <div id="split" role="status" hidden></div>
+        </section>
+        <section class="records" aria-labelledby="recordsTitle">
+          <div class="records-head">
+            <h2 id="recordsTitle"><svg viewBox="0 0 24 24"><path d="M9 6h12M9 12h12M9 18h12M3 6h1m-1 6h1m-1 6h1"/></svg>计次记录<span id="count">0</span></h2>
+            <button id="exportBtn" disabled title="导出 CSV 文件">
+              <svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4"/></svg>导出
+            </button>
+            <button id="collapseBtn" aria-expanded="true" aria-controls="details" aria-label="收起计次记录">
+              <svg viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></svg>
+            </button>
+          </div>
+          <div id="details">
+            <div class="empty">
+              <svg viewBox="0 0 112 42" aria-hidden="true">
+                <path class="trail" d="M4 30q11-12 26-3t25 5m9 0q10-8 21-4t23-5"/>
+                <circle cx="4" cy="30" r="2"/><circle cx="108" cy="23" r="2"/>
+                <path class="little-flag" d="M55 32V7c8-5 12 5 20 0v15c-8 5-12-5-20 0"/>
+              </svg>
+              <p>计时开始后，点击「计次」记录每圈用时</p>
+            </div>
+            <div class="results" hidden>
+              <div class="table-wrap" tabindex="0" aria-label="计次明细">
+                <table>
+                  <thead><tr><th>圈次</th><th>单圈用时</th><th>累计用时</th></tr></thead>
+                  <tbody id="laps"></tbody>
+                </table>
+              </div>
+              <div class="average">平均用时 <strong id="average"></strong></div>
+            </div>
+          </div>
+        </section>
+        <footer aria-label="键盘快捷键">
+          <span><kbd>空格</kbd>开始 / 暂停</span><span><kbd>L</kbd>计次</span><span><kbd>R</kbd>重置</span><span><kbd>F</kbd>全屏</span>
+        </footer>
       </div>
-    </section>
-    <footer aria-label="键盘快捷键">
-      <span><kbd>空格</kbd>开始 / 暂停</span><span><kbd>L</kbd>计次</span><span><kbd>R</kbd>重置</span><span><kbd>F</kbd>全屏</span>
-    </footer>
+      <div id="downFace" class="face" data-mode="idle" inert>
+        <section class="clock" aria-label="倒计时">
+          <div class="status" role="status"><svg><use href="#glass"/></svg><span id="taskName" hidden></span><span id="downStatus">准备就绪</span></div>
+          <div class="display" id="downDisplay" role="timer" aria-live="off"><span id="downHours">00</span><b>:</b><span id="downMinutes">05</span><b>:</b><span id="downSeconds">00</span><span class="fraction" id="downFraction">.00</span></div>
+          <div class="scale remaining" aria-hidden="true">
+            <div class="rail"><div id="fill"></div></div>
+            <div class="meta"><span id="used"></span><span id="total"></span></div>
+          </div>
+          <div class="controls">
+            <button id="addMinute" aria-label="加 1 分钟" title="加 1 分钟"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>1 分钟</button>
+            <button id="downToggle" class="primary" title="开始 / 暂停 (空格)"><svg><use href="#play"/></svg><span>开始</span></button>
+            <button id="downReset" title="重置 (R)"><svg><use href="#reset"/></svg>重置</button>
+          </div>
+        </section>
+        <section class="records" aria-labelledby="presetTitle">
+          <div class="records-head">
+            <h2 id="presetTitle"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>快捷时长</h2>
+            <button id="customBtn" aria-haspopup="dialog"><svg viewBox="0 0 24 24"><path d="m4 16-1 5 5-1L21 7l-4-4L4 16Zm10-10 4 4"/></svg>自定义</button>
+          </div>
+          <div id="presets"></div>
+        </section>
+        <footer aria-label="键盘快捷键">
+          <span><kbd>空格</kbd>开始 / 暂停</span><span><kbd>↑ ↓</kbd>调整时长</span><span><kbd>R</kbd>重置</span><span><kbd>F</kbd>全屏</span>
+        </footer>
+      </div>
+    </div>
   </main>
 
+  <dialog id="duration" aria-labelledby="durationTitle">
+    <form id="durationForm">
+      <div class="dialog-head"><h2 id="durationTitle"><svg><use href="#glass"/></svg>自定义时长</h2>
+        <button type="button" class="icon" id="cancelDuration" aria-label="取消"><svg viewBox="0 0 24 24"><path d="m6 6 12 12m0-12L6 18"/></svg></button>
+      </div>
+      <template id="digitTemplate">
+        <div class="digit">
+          <button type="button" data-step="1"><svg><use href="#plus"/></svg></button>
+          <input type="text" inputmode="numeric" maxlength="1" autocomplete="off" required>
+          <button type="button" data-step="-1"><svg><use href="#minus"/></svg></button>
+        </div>
+      </template>
+      <div class="fields" aria-describedby="rangeHint">
+        <div class="pair" data-unit="小时"><span>时</span></div>
+        <div class="pair" data-unit="分钟"><span>分</span></div>
+        <div class="pair" data-unit="秒"><span>秒</span></div>
+      </div>
+      <p id="rangeHint" role="status">最短 1 秒，最长 99:59:59</p>
+      <div class="duration-actions">
+        <button type="button" id="clearDuration"><svg><use href="#reset"/></svg>清零</button>
+        <button class="confirm" type="submit">设定时长</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="settings" aria-labelledby="settingsTitle">
-    <div class="dialog-head"><h2 id="settingsTitle">计时设置</h2>
+    <div class="dialog-head"><h2 id="settingsTitle"><svg><use href="#gear"/></svg>计时设置</h2>
       <button class="icon" id="closeBtn" aria-label="关闭设置"><svg viewBox="0 0 24 24"><path d="m6 6 12 12m0-12L6 18"/></svg></button>
     </div>
-    <label>显示百分秒<input id="precision" type="checkbox" role="switch" checked></label>
-    <label>操作提示音<input id="sound" type="checkbox" role="switch"></label>
-    <label id="wakeOption">计时期间保持屏幕常亮<input id="awake" type="checkbox" role="switch"></label>
-    <p id="wakeError" role="status" hidden>当前设备无法保持屏幕常亮</p>
+    <h3>通用</h3>
+    <div class="settings-group">
+      <label>显示百分秒<input id="precision" type="checkbox" role="switch" checked></label>
+      <label>操作提示音<input id="sound" type="checkbox" role="switch"></label>
+      <label id="wakeOption">计时期间保持屏幕常亮<input id="awake" type="checkbox" role="switch"></label>
+      <p id="wakeError" role="status" hidden>当前设备无法保持屏幕常亮</p>
+    </div>
+    <div id="downOptions" hidden>
+      <h3>倒计时</h3>
+      <div class="settings-group">
+        <label>课堂任务<input type="text" id="task" maxlength="24" placeholder="例如：限时答题"></label>
+        <div class="alarm-row">
+          <label for="alarm">结束铃声</label>
+          <select id="alarm">
+            <option value="bell">铃声</option><option value="chime">风铃</option>
+            <option value="wave">提示音</option><option value="drop">水滴</option>
+            <option value="digital">电子音</option><option value="none">静音</option>
+          </select>
+          <button id="previewSound"><svg><use href="#play"/></svg>试听</button>
+        </div>
+        <label>最后 10 秒滴答声<input id="tick" type="checkbox" role="switch"></label>
+        <label id="notifyOption">到时发送系统通知<input id="notify" type="checkbox" role="switch"></label>
+        <p id="notifyError" role="status" hidden>请在浏览器中允许通知</p>
+      </div>
+    </div>
   </dialog>
+  <div id="finished" role="status" hidden>倒计时结束<button id="viewDown">查看</button><button id="dismiss" aria-label="关闭提醒">✕</button></div>
   <div id="notice" role="status" hidden>计时已重置<button id="undoBtn">撤销</button></div>
 </body>
 </html>
