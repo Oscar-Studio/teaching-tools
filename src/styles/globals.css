@@ -333,3 +333,8 @@
 :root[data-edu-theme="notebook"] .breadcrumb span { color: var(--muted) !important; }
 :root[data-edu-theme="notebook"] .icon-button { color: var(--muted); border-color: var(--hairline); background: transparent; }
 .landing-status { padding: 20px 24px 48px; text-align: center; color: var(--muted); font-size: 14px; }
+:root[data-theme="dark"] .studio-mark { content: url('/spark-dark.svg'); }
+:root[data-theme="dark"] .studio-peek { content: url('/peek-dark.svg'); }
+.landing-empty { margin-top: clamp(72px, 16vh, 160px); }
+.studio-peek { display: block; margin: 0 auto 12px; }
+.landing-status button { padding: 10px 16px; border: 0; background: transparent; color: inherit; font: inherit; text-decoration: underline; text-underline-offset: 4px; cursor: pointer; }

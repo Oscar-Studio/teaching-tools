@@ -3,10 +3,11 @@ import { ThemeToggle } from './ThemeToggle';
 
 interface TopBarProps {
   section: string;
+  query: string;
   onSearch: (value: string) => void;
 }
 
-export function TopBar({ section, onSearch }: TopBarProps) {
+export function TopBar({ section, query, onSearch }: TopBarProps) {
   const [searchOpen, setSearchOpen] = useState(false);
 
   // 加载 user-button.js（共享认证）
@@ -48,8 +49,8 @@ export function TopBar({ section, onSearch }: TopBarProps) {
   return (
     <header className="top-bar">
       <div className="breadcrumb">
-        <img src="/logo.png" alt="" style={{ height: 24, verticalAlign: 'middle', marginRight: 8 }} />
-        <a href="https://oscarstudio.cn">Oscar Studio</a> &gt; <span>{section}</span>
+        <img src="/spark.svg" className="studio-mark" width="24" alt="" style={{ height: 24, verticalAlign: 'middle', marginRight: 8 }} />
+        <a href="https://oscarstudio.cn">Oscar Studio</a><span> 〉{section}</span>
       </div>
 
       {/* 中心搜索区：默认折叠（点 🔍 后从右滑到中间展开） */}
@@ -57,6 +58,7 @@ export function TopBar({ section, onSearch }: TopBarProps) {
         <input
           type="text"
           id="searchInput"
+          value={query}
           aria-label="搜索名称、介绍或标签"
           onChange={event => onSearch(event.target.value)}
           placeholder="搜索工具…"
