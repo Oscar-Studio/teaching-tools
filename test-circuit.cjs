@@ -485,5 +485,60 @@ check('短路和悬空电表不干扰独立电路', dc.readings.l.light > .99 &&
 const series = mk({e:'battery', f:'battery', r:'resistor', wires:[['e','a','f','b'],['f','a','r','a'],['e','b','r','b']]});
 check('电池串联叠加', near(simulate(series).readings.r.i,.6));
 
+console.log('\n[用例10] 电流方向、速度与合并线段');
+const {flowSpeed} = sandbox.window.CircuitSim;
+check('电流越大动画越快，零电流静止', flowSpeed(0)===0 &&
+  [.001,.01,.1,.2,.6,3,10].every(i => flowSpeed(i)>flowSpeed(i/2) && flowSpeed(i)<255));
+const reverse = single('bulb');
+let currents = simulate(reverse).wireCurrents;
+check('流出正极、流回负极，符号与接线顺序对应', near(currents.w1,.3) && near(currents.w2,-.3));
+reverse.wires.forEach(w => { [w.a,w.b] = [w.b,w.a]; });
+currents = simulate(reverse).wireCurrents;
+check('反向画线后符号反转',near(currents.w1,-.3) && near(currents.w2,.3));
+check('断路、短路、理想电压表无流动', [openC,single('ammeter'),single('voltmeter')].every(
+  st => Object.values(simulate(st).wireCurrents).every(i => i === 0)));
+check('断开支路不影响另一支路电流', (()=>{
+  const i = simulate(par).wireCurrents;
+  return near(i.w1,.3) && !i.w2 && !i.w3 && near(i.w4,.3) && !i.w7 && !i.w8;
+})());
+par.components[4].props.closed = true;
+currents = simulate(par).wireCurrents;
+check('并联支路电流按各自阻值分配', near(currents.w1,.9) && near(currents.w2,.6) && near(currents.w4,.3));
+
+function checkFlows(st, view, tag) {
+  for (const c of st.components) if (c.part === 'switch') c.props.closed = true;
+  const an = top(st), {state,routed} = laidOut(st,an,view);
+  const {readings,wireCurrents} = simulate(state,an.netInfo);
+  const paths = Layout.flowPaths(routed.runs,wireCurrents);
+  const balances = new Map();
+  const add = (k,v) => balances.set(k,(balances.get(k)||0)+v);
+  for (const p of paths) {
+    add(p.from,p.current);
+    add(p.to,-p.current);
+  }
+  for (const c of state.components) for (const pin of Parts.get(c.part).pins) {
+    const net = an.netInfo.netOf[Net.pinKey(c.id,pin.id)];
+    const pos = Parts.pinPos(c,pin.id,view);
+    const key = net.id+'|'+Math.round(pos.x*10)/10+','+Math.round(pos.y*10)/10;
+    add(key, readings[c.id].i*(pin.id==='a'?1:-1));
+  }
+  const bad = [...balances].filter(([,v])=>!near(v,0));
+  check(tag+' '+view+' 可见路径在各端子和分叉处电流守恒', paths.length>0 &&
+    paths.every(p=>p.current>0 && !/NaN|undefined/.test(p.d)) && !bad.length,JSON.stringify(bad));
+  return paths;
+}
+for (const view of ['pictorial','schematic']) {
+  const paths = checkFlows(reverse,view,'反向接线');
+  check(view+' 反向画线仍从电池正极流出',paths.some(p=>p.from.startsWith('e:a|')));
+  checkFlows(mix,view,'混联');
+  checkFlows(c2,view,'冗余回路');
+  checkFlows(par,view,'不同电阻并联');
+  const trunk = checkFlows(daisy,view,'菊花链合并');
+  check(view+' 共用段只有一次干路电流',trunk.some(p=>near(p.current,.6)) && trunk.every(p=>p.current<=.60000001));
+  checkFlows(demo,view,'反接电表');
+}
+check('跨线拱桥正向、反向沿同一侧绕行', rCross.runs.some(r=>r.d.includes(' A') && r.reverse.includes(' A') && r.d!==r.reverse));
+
+
 console.log(`\n──────── 通过 ${pass} · 失败 ${fail} ────────`);
 process.exit(fail ? 1 : 0);

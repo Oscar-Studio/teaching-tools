@@ -227,6 +227,8 @@
         #toolbar .viewgroup { background: var(--surface-soft); border-radius: 9px; padding: 2px; }
         .viewbtn, .viewbtn + .viewbtn { border: none; border-radius: 6px; background: transparent; }
         .viewbtn.on, button.primary { background: var(--ink); color: var(--canvas); }
+        .flow-option { display:inline-flex; align-items:center; gap:6px; padding:6px 8px; cursor:pointer; white-space:nowrap; }
+        #flow-toggle { accent-color: #198365; cursor:pointer; width:15px; height:15px; }
         #toolbar .icon { font-size: 19px; width: 34px; padding: 0; }
         #palette { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 7px; padding: 0 12px; }
         .pbtn { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 2px; font-size: 12px; cursor: grab; touch-action: none; background: var(--surface-soft); border-radius: 9px; }
@@ -305,6 +307,7 @@
             <button id="btn-demo">示例</button>
             <button id="btn-clear">清空</button>
             <div class="spacer"></div>
+            <label class="flow-option" title="箭头沿约定电流方向移动，电流越大，速度越快"><input id="flow-toggle" type="checkbox" checked>电流动画</label>
             <button id="btn-import">导入</button>
             <button id="btn-share">分享</button>
             <details id="export-menu">
@@ -356,12 +359,12 @@
             </div>
         </div>
     </div>
-    <script src="pictorial.js?v=20261230c"></script>
-    <script src="parts.js?v=20261230c"></script>
-    <script src="netlist.js?v=20261230c"></script>
-    <script src="simulation.js?v=20261230c"></script>
-    <script src="layout.js?v=20261230c"></script>
-    <script src="app.js?v=20261230c"></script>
+    <script src="pictorial.js?v=20261230d"></script>
+    <script src="parts.js?v=20261230d"></script>
+    <script src="netlist.js?v=20261230d"></script>
+    <script src="simulation.js?v=20261230d"></script>
+    <script src="layout.js?v=20261230d"></script>
+    <script src="app.js?v=20261230d"></script>
 </body>
 
 </html>

@@ -125,6 +125,41 @@
     return '本支路无法得到稳定读数，请检查接线。';
   }
 
+  // 求同一节点内每根导线的电流。正号沿 w.a → w.b，与画布上的左右方向无关。
+  // 对树形接线，端子电流守恒唯一确定各线电流。冗余闭环按每根导线同等微小电阻分流。
+  // 以下辅助电位只用于分流，不改变元件端电压。
+  function wireCurrents(state, netInfo, readings) {
+    const groups = new Map(), currents = Object.create(null);
+    for (const w of state.wires) {
+      const a = Net.pinKey(w.a.c,w.a.p), b = Net.pinKey(w.b.c,w.b.p);
+      const net = netInfo.netOf[a];
+      if (!groups.has(net)) groups.set(net,[]);
+      groups.get(net).push({id:w.id,a,b});
+    }
+    for (const [net,wires] of groups) {
+      const index = new Map(net.members.map((k,i) => [k,i-1]));
+      const n = net.members.length-1;
+      const m = Array.from({length:n}, () => new Float64Array(n+1));
+      for (const [key,k] of index) {
+        if (k < 0) continue;
+        const [id,pin] = key.split(':');
+        m[k][n] = (pin === 'a' ? -1 : 1)*readings[id].i;
+      }
+      for (const wire of wires) {
+        const a = index.get(wire.a), b = index.get(wire.b);
+        if (a >= 0) m[a][a]++;
+        if (b >= 0) m[b][b]++;
+        if (a >= 0 && b >= 0) { m[a][b]--; m[b][a]--; }
+      }
+      const potential = solve(m);
+      for (const {id,a,b} of wires) {
+        const i = (potential[index.get(a)] ?? 0) - (potential[index.get(b)] ?? 0);
+        currents[id] = Math.abs(i) < 1e-8 ? 0 : i;
+      }
+    }
+    return currents;
+  }
+
   function simulate(state, netInfo = Net.computeNets(state)) {
     const nodes = new Map(netInfo.nets.map(net => [net.id,{edges:[],v:0}]));
     const issues = [], readings = Object.create(null);
@@ -172,7 +207,12 @@
           ? '电表反接，请交换正负端。' : '超出 '+result.range+' '+result.unit+' 量程。'});
       }
     }
-    return {readings,issues,powered};
+    return {readings,issues,powered,wireCurrents:wireCurrents(state,netInfo,readings)};
   }
-  global.CircuitSim = {simulate,parameters,value};
+  // 用单调的非线性映射压缩量级差，方向由走线路径决定，限制高电流时的视觉速度。
+  function flowSpeed(i) {
+    i = Math.abs(i);
+    return 255 * Math.pow(i/(.5+i), .82);
+  }
+  global.CircuitSim = {simulate,parameters,value,flowSpeed};
 })(window);

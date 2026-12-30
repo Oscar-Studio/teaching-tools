@@ -333,6 +333,79 @@
     return routeBundle;
   }
 
+  // 从左上方打光。整束线按层绘制，弯头的高光随线身连续转向。
+  function drawCable(layer, d) {
+    if (!d) return;
+    const jacket = el('g', {class:'cable', fill:'none','stroke-linecap':'round','stroke-linejoin':'round'});
+    function coat(width, stroke, x, y, opacity = 1) {
+      jacket.appendChild(el('path',{d, stroke, 'stroke-width':width, opacity,
+        transform:'translate('+x+' '+y+')'}));
+    }
+    coat(11, '#03030a', 1.2, 3.1, .18);
+    coat(8, '#090309', .8, 2.3, .38);
+    coat(7.8, '#570715', 0, 0);
+    coat(6.8, '#a30919', -.2, -.2);
+    coat(5.4, '#dc1321', -.55, -.55);
+    coat(3.8, '#fe3640', -.95, -.95);
+    coat(1.7, '#ff7774', -1.45, -1.45);
+    coat(.72, '#ffd2c0', -1.65, -1.65, .72);
+    layer.appendChild(jacket);
+  }
+
+  // 每帧只移动箭头。拖动滑片会更新速度，保留同一条路径上的相位。
+  var moving = [], frame = 0, lastTime = 0;
+  function animateFlow(now) {
+    const elapsed = Math.max(0, Math.min(0.08, (now-lastTime)/1000));
+    lastTime = now;
+    for (const row of moving) {
+      const {path, speed, spacing, arrows, length} = row;
+      row.offset = (row.offset + speed*elapsed + spacing) % spacing;
+      for (let j = 0; j < arrows.length; j++) {
+        const distance = row.offset + spacing*j;
+        const a = path.getPointAtLength(Math.max(0,distance-1));
+        const b = path.getPointAtLength(Math.min(length,distance+1));
+        const angle = Math.atan2(b.y-a.y,b.x-a.x)*180/Math.PI;
+        arrows[j].setAttribute('transform', `translate(${(a.x+b.x)/2} ${(a.y+b.y)/2}) rotate(${angle})`);
+      }
+    }
+    frame = moving.length ? requestAnimationFrame(animateFlow) : 0;
+  }
+
+  function startFlow(layer, runs, physical) {
+    if (frame) cancelAnimationFrame(frame);
+    const previous = new Map(moving.map(row => [row.d,row.offset]));
+    moving = [];
+    frame = 0;
+    if (!$('#flow-toggle').checked || !simulation.powered) return;
+    const markers = el('g',{class:'current-flow','aria-hidden':'true',
+      fill:physical ? '#fff2ac' : '#5de3fe',stroke:physical ? '#a02b09' : '#103446',
+      'stroke-linejoin':'round','stroke-width':physical ? 1 : .85});
+    Layout.flowPaths(runs,simulation.wireCurrents).forEach(run => {
+      const {d,current} = run;
+      const path = el('path',{d}), length = path.getTotalLength();
+      if (!Number.isFinite(length) || length < 8) return;
+      const speed = Sim.flowSpeed(current);
+      const count = Math.min(128, Math.max(1, Math.round(length/(physical ? 76 : 56))));
+      const spacing = length/count;
+      const group = el('g',{'data-current':current,'data-speed':speed});
+      const arrows = [];
+      for (let j = 0; j < count; j++) {
+        const arrow = el('path',{d:physical
+          ? 'M7 0L-3.5 -5L-2 -1.7H-8V1.7H-2L-3.5 5Z'
+          : 'M5.5 0L-4 -4.2L-2 0L-4 4.2Z'});
+        group.appendChild(arrow);
+        arrows.push(arrow);
+      }
+      markers.appendChild(group);
+      moving.push({path,d,speed,length,spacing,arrows,offset:previous.get(d) ?? spacing*.5});
+    });
+    if (!moving.length) return;
+    layer.appendChild(markers);
+    const now = performance.now();
+    if (!previous.size) lastTime = now;
+    animateFlow(now);
+  }
+
   function render() {
     var svg = $('#stage');
     var an = getAnalysis();
@@ -363,19 +436,28 @@
     var caps = el('g', {class:'layer-caps'});
     var gComps = el('g', { class: 'layer-comps' });
 
-    bundle.segments.forEach(function (s) {
+    bundle.runs.forEach(function (s) {
       gRoutes.appendChild(el('path', { d: s.d, class: 'wire', style: '--wc:' + wire }));
     });
+    const physical = state.view === 'pictorial';
+    if (physical) {
+      drawCable(gRoutes,bundle.runs.map(r => r.d).join(' '));
+      // 跨线拱桥投影落在下层电线上，和真正的汇流点区分开。
+      drawCable(gRoutes,bundle.runs.flatMap(r => r.bridges).join(' '));
+    }
     bundle.junctions.forEach(function (p) {
-      gRoutes.appendChild(el('circle', { cx: p.x, cy: p.y, r: 4, class: 'junction-dot', style: '--wc:' + wire }));
+      gRoutes.appendChild(el('circle', {cx:p.x, cy:p.y, r:physical ? 5 : 4, class:'junction-dot', style:'--wc:'+wire}));
+      if (physical) gRoutes.appendChild(el('circle',{cx:p.x,cy:p.y,r:5.2,fill:'url(#lab-splice)'}));
     });
-    if (ui.rewire) {
-      gRoutes.appendChild(el('path', {d:bundle.byWire[ui.rewire.id].d, class:'wire-sel-overlay', 'stroke-dasharray':'5 4'}));
+    const highlight = ui.rewire?.id || ui.selWire;
+    if (highlight) {
+      for (const run of bundle.runs) {
+        if (run.wireIds.includes(highlight)) gRoutes.appendChild(el('path',{
+          d:run.d, class:'wire-sel-overlay', 'stroke-dasharray':ui.rewire ? '5 4' : null
+        }));
+      }
     }
-    if (ui.selWire && bundle.byWire[ui.selWire]) {
-      gRoutes.appendChild(el('path', { d: bundle.byWire[ui.selWire].d, class: 'wire-sel-overlay' }));
-    }
-    bundle.segments.forEach(function (s) {
+    bundle.runs.forEach(function (s) {
       if (!s.wireIds.length) return;
       gHits.appendChild(el('path', {
         d: s.d, class: 'wire-hit',
@@ -393,6 +475,7 @@
     vp.append(gHits, gComps, gRoutes, caps);
     if (ui.pendingPin) vp.appendChild(el('path', {class:'preview'}));
     svg.appendChild(vp);
+    startFlow(gRoutes,bundle.runs,physical);
     svg.classList.toggle('wiring', !!ui.pendingPin);
     $('#empty').hidden = !!state.components.length;
     $('#btn-undo').disabled = !history.length;
@@ -1253,14 +1336,16 @@
 
     if (ui.selWire) {
       var w = wireById(ui.selWire);
+      var amps = simulation.wireCurrents[ui.selWire];
+      var flowText = w && simulation.readings[w.a.c].invalid ? '—' : number(Math.abs(amps)) + ' A';
       var grp = (ui.selWireGroup || []).filter(function (id) { return !!wireById(id); });
       var extra = grp.length > 1
         ? '<div class="muted">此处合并显示了 ' + grp.length + ' 根同节点导线（当前第 ' +
           (grp.indexOf(ui.selWire) + 1) + ' 根），原地再点可切换。</div>'
         : '';
       box.innerHTML = w
-        ? '<div class="ins-title">导线</div><div class="muted">' +
-            esc(pinLabel(w.a)) + ' ↔ ' + esc(pinLabel(w.b)) + '</div>' + extra +
+        ? '<div class="ins-title">导线 · ' + flowText + '</div><div class="muted">' +
+            esc(pinLabel(w.a)) + (amps > 0 ? ' → ' : amps < 0 ? ' ← ' : ' ↔ ') + esc(pinLabel(w.b)) + '</div>' + extra +
             '<div class="row"><button data-end="a"></button><button data-end="b"></button></div>' +
             '<button class="danger" id="p-del">删除该导线</button>'
         : '<div class="muted">选择元件或导线查看属性</div>';
@@ -1399,6 +1484,16 @@
       });
     });
 
+    var toggle = $('#flow-toggle');
+    toggle.checked = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+    try {
+      var stored = localStorage.getItem('circuit-flow');
+      if (stored !== null) toggle.checked = stored === 'on';
+    } catch (_) {}
+    toggle.onchange = () => {
+      try { localStorage.setItem('circuit-flow',toggle.checked ? 'on' : 'off'); } catch (_) {}
+      render();
+    };
     $('#btn-tidy').onclick = tidy;
     $('#btn-undo').onclick = undo;
     $('#btn-redo').onclick = redo;

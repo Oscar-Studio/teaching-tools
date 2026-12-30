@@ -259,10 +259,13 @@
     var cl = clear == null ? CLEAR : clear;
     return state.components.map(function (c) {
       var b = Parts.bbox(c, view);
+      // 立体线缆有外皮和阴影，避开仪表上方读数及其他器材下方标号。
+      var extra = view === 'pictorial' && Math.abs(c.rot % 180) !== 90 ? 13 : 0;
+      var above = Parts.get(c.part).category === 'meter' && !c.rot;
       return {
         id: c.id,
-        x: b.x - cl, y: b.y - cl,
-        w: b.w + cl * 2, h: b.h + cl * 2
+        x: b.x - cl, y: b.y - cl - (above ? extra : 0),
+        w: b.w + cl * 2, h: b.h + cl * 2 + extra
       };
     });
   }
@@ -554,34 +557,28 @@
       var a = horiz ? Math.min(s.x1, s.x2) : Math.min(s.y1, s.y2);
       var b = horiz ? Math.max(s.x1, s.x2) : Math.max(s.y1, s.y2);
       var key = s.netId + '|' + (horiz ? 'H' : 'V') + '|' + c;
-      (groups[key] = groups[key] || []).push({ c: c, a: a, b: b, netId: s.netId, horiz: horiz, wmap: {} });
-      var g = groups[key];
-      var item = g[g.length - 1];
-      (s.wireIds || []).forEach(function (id) { item.wmap[id] = true; });
+      var sign = (horiz ? s.x2-s.x1 : s.y2-s.y1) > 0 ? 1 : -1;
+      (groups[key] ||= []).push({ c,a,b,netId:s.netId,horiz,id:s.id,sign });
     });
 
     var merged = [];
-    Object.keys(groups).forEach(function (k) {
-      var list = groups[k].sort(function (a, b) { return a.a - b.a || a.b - b.b; });
-      var cur = null;
-      list.forEach(function (it) {
-        if (!cur) { cur = { c: it.c, a: it.a, b: it.b, netId: it.netId, horiz: it.horiz, wmap: Object.assign({}, it.wmap) }; return; }
-        if (it.a <= cur.b + 0.5) {
-          cur.b = Math.max(cur.b, it.b);
-          Object.keys(it.wmap).forEach(function (id) { cur.wmap[id] = true; });
-        } else {
+    Object.values(groups).forEach(list => {
+      let cur;
+      for (const item of list.sort((a,b) => a.a-b.a || a.b-b.b)) {
+        if (!cur || item.a > cur.b + .5) {
+          cur = { ...item, parts:[] };
           merged.push(cur);
-          cur = { c: it.c, a: it.a, b: it.b, netId: it.netId, horiz: it.horiz, wmap: Object.assign({}, it.wmap) };
         }
-      });
-      if (cur) merged.push(cur);
+        cur.b = Math.max(cur.b,item.b);
+        cur.parts.push(item);
+      }
     });
 
     return merged.map(function (m) {
       return {
         axis: m.horiz ? 'H' : 'V',
         c: m.c, a: m.a, b: m.b, netId: m.netId,
-        wireIds: Object.keys(m.wmap).sort(),
+        parts:m.parts, wireIds:[...new Set(m.parts.map(p => p.id))].sort(),
         x1: m.horiz ? m.a : m.c, y1: m.horiz ? m.c : m.a,
         x2: m.horiz ? m.b : m.c, y2: m.horiz ? m.c : m.b,
         d: ''
@@ -605,17 +602,8 @@
     }
 
     merged.forEach(function (s, idx) {
-      var r = 6;
-      if (s.axis === 'V' && hopsBySeg[idx]) {
-        var d = 'M' + fmt(s.c) + ' ' + fmt(s.a);
-        hopsBySeg[idx].forEach(function (cy) {
-          d += ' L' + fmt(s.c) + ' ' + fmt(cy - r) + ' A' + r + ' ' + r + ' 0 0 1 ' + fmt(s.c) + ' ' + fmt(cy + r);
-        });
-        d += ' L' + fmt(s.c) + ' ' + fmt(s.b);
-        s.d = d;
-      } else {
-        s.d = 'M' + fmt(s.x1) + ' ' + fmt(s.y1) + ' L' + fmt(s.x2) + ' ' + fmt(s.y2);
-      }
+      s.hops = hopsBySeg[idx] || [];
+      s.d = orthoPath([{x:s.x1,y:s.y1},{x:s.x2,y:s.y2}],fillet,[s.hops]);
     });
 
     // 分支节点：从该点出发的同网方向射线 ≥ 3（排除普通拐角和直通线）
@@ -666,6 +654,114 @@
     });
 
     return junctions;
+  }
+
+  // 按同一段上实际重叠的导线切分。贡献的正负号由原始走线方向决定，
+  // 因此同向汇流会相加，沿同一条路折返的部分会抵消。
+  function buildRuns(merged, radius) {
+    const ends = new Map(), pieces = [];
+    function endpoint(netId, x, y) {
+      const key = netId + '|' + fmt(x) + ',' + fmt(y);
+      if (!ends.has(key)) ends.set(key, {key,x:fmt(x),y:fmt(y),edges:[]});
+      return ends.get(key);
+    }
+    for (const s of merged) {
+      const cuts = [...new Set(s.parts.flatMap(p => [fmt(p.a),fmt(p.b)]))].sort((a,b) => a-b);
+      const point = v => s.axis === 'H' ? endpoint(s.netId,v,s.c) : endpoint(s.netId,s.c,v);
+      for (let k = 1; k < cuts.length; k++) {
+        const a = cuts[k-1], b = cuts[k];
+        if (b-a < .05) continue;
+        const covered = s.parts.filter(p => fmt(p.a) <= a && fmt(p.b) >= b);
+        if (!covered.length) continue;
+        const ids = [...new Set(covered.map(p => p.id))].sort();
+        const edge = {
+          start:point(a), end:point(b), parts:covered, ids, key:ids.join(','),
+          hops:s.hops.filter(y => y > a && y < b)
+        };
+        edge.start.edges.push(edge);
+        edge.end.edges.push(edge);
+        pieces.push(edge);
+      }
+      delete s.parts;
+    }
+
+    // 在普通拐角保持路径连续，让材质、鼠标命中区和流向标记共用同一条曲线。
+    const runs = [];
+    function interior(p) {
+      return p.edges.length === 2 && p.edges[0].key === p.edges[1].key;
+    }
+    function walk(edge, start) {
+      const points = [start], hops = [], ids = edge.ids;
+      const dir = edge.start === start ? 1 : -1;
+      const contributions = edge.parts.map(p => ({id:p.id,sign:p.sign*dir}));
+      let node = start;
+      while (edge && !edge.used) {
+        edge.used = true;
+        node = edge.start === node ? edge.end : edge.start;
+        points.push(node);
+        hops.push(edge.hops);
+        if (!interior(node)) break;
+        edge = node.edges.find(e => !e.used);
+      }
+      const bridges = [];
+      runs.push({
+        start:start.key, end:node.key, wireIds:ids, contributions,
+        d:orthoPath(points,radius,hops,bridges), bridges,
+        reverse:orthoPath(points.reverse(),radius,hops.reverse())
+      });
+    }
+    for (const e of pieces) {
+      if (e.used) continue;
+      if (!interior(e.start)) walk(e,e.start);
+      else if (!interior(e.end)) walk(e,e.end);
+    }
+    for (const e of pieces) if (!e.used) walk(e,e.start);
+    return runs;
+  }
+
+  function runCurrent(run, currents) {
+    const i = run.contributions.reduce((sum,p) => sum + p.sign*currents[p.id],0);
+    return Math.abs(i) < 1e-8 ? 0 : i;
+  }
+
+
+  // 电压表等零电流支线不打断干路动画。将同向、等流且无分流的相邻路径串起来，
+  // 让箭头穿过节点时保持间距，整条动画路径总是按约定电流方向排列。
+  function flowPaths(runs, currents) {
+    const paths = [], links = new Map();
+    function attach(key, path) {
+      if (!links.has(key)) links.set(key,[]);
+      links.get(key).push(path);
+    }
+    for (const r of runs) {
+      const i = runCurrent(r,currents);
+      if (!i) continue;
+      const path = i > 0 ? {from:r.start,to:r.end,d:r.d,current:i}
+        : {from:r.end,to:r.start,d:r.reverse,current:-i};
+      attach(path.from,path);
+      attach(path.to,path);
+      paths.push(path);
+    }
+    for (const [key,pair] of links) {
+      if (pair.length !== 2 || Math.abs(pair[0].current-pair[1].current) >= 1e-8) continue;
+      const [a,b] = pair[0].to === key ? pair : [pair[1],pair[0]];
+      if (a.to === key && b.from === key) { a.next = b; b.hasPrev = true; }
+    }
+    const result = [];
+    function collect(p) {
+      const {from,current} = p;
+      let d = '', to;
+      while (p && !p.used) {
+        p.used = true;
+        d += p.d;
+        to = p.to;
+        p = p.next;
+      }
+      result.push({from,to,d,current});
+    }
+    for (const p of paths) if (!p.hasPrev) collect(p);
+    for (const p of paths) if (!p.used) collect(p);
+    return result;
   }
 
   function clearStub(inst, pinId, s, obs, view) {
@@ -751,41 +847,62 @@
         rawSegs.push({
           x1: r.pts[i].x, y1: r.pts[i].y,
           x2: r.pts[i + 1].x, y2: r.pts[i + 1].y,
-          netId: r.netId, wireIds: [p.wire.id]
+          netId: r.netId, id: p.wire.id
         });
       }
     });
     var merged = buildMergedSegments(rawSegs);
     var junctions = finishSegments(merged, fillet);
 
-    return { byWire: byWire, segments: merged, junctions: junctions };
+    return { byWire, segments:merged, junctions, runs:buildRuns(merged,fillet) };
   }
 
   function fmt(v) { return Math.round(v * 10) / 10; }
 
-  function orthoPath(pts, r) {
+  function orthoPath(pts, r, hops = [], bridgePaths) {
     if (pts.length < 2) return '';
-    var d = 'M' + fmt(pts[0].x) + ' ' + fmt(pts[0].y);
-    for (var i = 1; i < pts.length - 1; i++) {
-      var p = pts[i], a = pts[i - 1], b = pts[i + 1];
-      var inLen = Math.abs(p.x - a.x) + Math.abs(p.y - a.y);
-      var outLen = Math.abs(b.x - p.x) + Math.abs(b.y - p.y);
-      if (inLen < 0.01 || outLen < 0.01) continue;
-      var rr = Math.min(r, inLen / 2, outLen / 2);
-      if (rr < 1) { d += ' L' + fmt(p.x) + ' ' + fmt(p.y); continue; }
-      var s = { x: p.x + (a.x - p.x) / inLen * rr, y: p.y + (a.y - p.y) / inLen * rr };
-      var e = { x: p.x + (b.x - p.x) / outLen * rr, y: p.y + (b.y - p.y) / outLen * rr };
-      d += ' L' + fmt(s.x) + ' ' + fmt(s.y) +
-           ' Q' + fmt(p.x) + ' ' + fmt(p.y) + ' ' + fmt(e.x) + ' ' + fmt(e.y);
+    const xy = p => fmt(p.x) + ' ' + fmt(p.y);
+    let d = 'M' + xy(pts[0]), from = pts[0];
+    function line(to, bridges) {
+      if (bridges?.length) {
+        const dir = Math.sign(to.y-from.y);
+        let last = from.y;
+        for (const y of dir > 0 ? bridges : bridges.slice().reverse()) {
+          const size = fmt(Math.min(r > 3 ? 10 : 6, (y-last)*dir, (to.y-y)*dir));
+          if (size < 1) continue;
+          const arc = fmt(to.x)+' '+fmt(y-dir*size)+' A'+size+' '+size+' 0 0 '+(dir>0?1:0)+' '+fmt(to.x)+' '+fmt(y+dir*size);
+          d += ' L'+arc;
+          bridgePaths?.push('M'+arc);
+          last = y+dir*size;
+        }
+      }
+      d += ' L' + xy(to);
     }
-    var last = pts[pts.length - 1];
-    return d + ' L' + fmt(last.x) + ' ' + fmt(last.y);
+    for (let i = 1; i < pts.length-1; i++) {
+      const p = pts[i], a = pts[i-1], b = pts[i+1];
+      const len = q => Math.hypot(p.x-q.x,p.y-q.y);
+      const limit = list => list?.length ? Math.min(...list.map(y => Math.max(0,Math.abs(p.y-y)-10))) : r;
+      const rr = Math.min(r,len(a)/2,len(b)/2,limit(hops[i-1]),limit(hops[i]));
+      if (rr < 1) {
+        line(p,hops[i-1]);
+        from = p;
+      } else {
+        const toward = q => ({x:p.x+(q.x-p.x)*rr/len(q),y:p.y+(q.y-p.y)*rr/len(q)});
+        line(toward(a),hops[i-1]);
+        from = toward(b);
+        d += ' Q'+xy(p)+' '+xy(from);
+      }
+    }
+    line(pts[pts.length-1],hops[pts.length-2]);
+    return d;
   }
 
   global.CircuitLayout = {
     layoutSchematic: layoutSchematic,
     layoutPictorial: layoutPictorial,
     routeAll: routeAll,
+    flowPaths,
+    runCurrent,
     routeWire: routeWire,
     orthoPath: orthoPath,
     obstaclesOf: obstaclesOf,
