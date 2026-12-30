@@ -25,13 +25,7 @@
             --wire: #1c1f24;
             --wire-soft: rgba(28, 31, 36, .14);
             --wire-red: #e53935;
-            --wire-pos: var(--wire-red);
-            --wire-neg: var(--wire-red);
-            --wire-mid: var(--wire-red);
-            --post-pos: #e53935;
-            --post-neg: #64748b;
-            --post-plain: #94a3b8;
-            --panel: var(--surface-soft);
+            --panel: var(--canvas);
             --text: var(--ink);
             --text-2: var(--body);
             --text-3: var(--muted);
@@ -42,8 +36,6 @@
         [data-theme="dark"] {
             --wire: #e6e6e3;
             --wire-soft: rgba(230, 230, 227, .12);
-            --post-neg: #cbd5e1;
-            --post-plain: #a8b2c1;
         }
 
         * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -51,7 +43,7 @@
         html, body { height: 100%; overflow: hidden; }
 
         body {
-            background: var(--surface-card);
+            background: var(--canvas);
             color: var(--text);
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB",
                 "Microsoft YaHei", sans-serif;
@@ -80,7 +72,7 @@
         #toolbar .spacer { flex: 1; }
 
         button {
-            font: inherit; color: var(--text); background: var(--surface-card);
+            font: inherit; color: var(--text); background: var(--canvas);
             border: 1px solid var(--border); border-radius: 6px;
             padding: 5px 10px; cursor: pointer; transition: background .12s, border-color .12s;
         }
@@ -92,7 +84,7 @@
         button:disabled { opacity: .45; cursor: not-allowed; }
 
         .viewgroup { display: flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
-        .viewbtn { border: none; border-radius: 0; padding: 5px 14px; background: var(--surface-card); }
+        .viewbtn { border: none; border-radius: 0; padding: 5px 14px; background: var(--canvas); }
         .viewbtn + .viewbtn { border-left: 1px solid var(--border); }
         .viewbtn.on { background: var(--primary); color: #fff; }
 
@@ -100,22 +92,11 @@
         #main { display: flex; flex: 1; min-height: 0; }
 
         #sidebar {
-            width: 172px; background: var(--panel); border-right: 1px solid var(--border);
+            width: 218px; background: var(--panel); border-right: 1px solid var(--border);
             overflow-y: auto; overflow-x: hidden; flex-shrink: 0; padding-bottom: 12px;
         }
         #sidebar::-webkit-scrollbar { width: 8px; }
         #sidebar::-webkit-scrollbar-thumb { background: var(--text-3); border-radius: 4px; }
-
-        .ptitle {
-            font-size: 11px; color: var(--text-3); letter-spacing: .08em;
-            padding: 10px 12px 5px; font-weight: 600;
-        }
-        .pbtn {
-            display: flex; align-items: center; gap: 8px; width: calc(100% - 12px);
-            margin: 2px 6px; padding: 6px 8px; text-align: left; background: transparent;
-        }
-        .pbtn:hover { background: var(--surface-card); }
-        .pico { font-size: 15px; width: 20px; text-align: center; }
 
         .sec {
             font-size: 11px; color: var(--text-3); letter-spacing: .08em; font-weight: 600;
@@ -133,10 +114,9 @@
         #inspector .danger { width: 100%; margin-top: 8px; padding: 5px; }
 
         #issues { padding: 6px 12px 14px; font-size: 12px; line-height: 1.6; }
-        #issues .ok { color: var(--success, #2f9e44); }
         #issues .issue { padding: 3px 0; }
         #issues .issue.error { color: #c64545; }
-        #issues .issue.warn { color: var(--accent-amber, #d08c00); }
+
 
         /* ---------- 画布 ---------- */
         #canvasWrap {
@@ -147,8 +127,8 @@
             flex: 1; position: relative; min-height: 0; overflow: hidden;
             background:
                 radial-gradient(circle at 1px 1px, var(--border) 1px, transparent 0) 0 0 / 24px 24px,
-                var(--surface-card);
-            touch-action: none; cursor: crosshair;
+                var(--canvas);
+            touch-action: none; cursor: grab;
         }
         #stage {
             display: block;
@@ -167,26 +147,41 @@
         .junction-dot { fill: var(--wc, var(--wire-red)); stroke: none; pointer-events: none; }
 
         /* 导线命中区：透明粗描边，比可见线宽 12px，好点中 */
-        .wire-hit { fill: none; stroke: transparent; stroke-width: 14; pointer-events: stroke; cursor: pointer; }
+        .wire-hit { vector-effect: non-scaling-stroke; fill: none; stroke: transparent; stroke-width: 14; pointer-events: stroke; cursor: pointer; }
         .wire-hit:hover { stroke: var(--sel); stroke-opacity: .3; }
 
-        .comp .hit { fill: transparent; stroke: none; }
+        .comp .hit { cursor: move; fill: transparent; stroke: none; }
         .comp:hover .hit { fill: var(--wire-soft); }
-        .comp.sel .hit { fill: none; stroke: var(--sel); stroke-width: 2; stroke-dasharray: 5 4; }
+        .comp.sel .hit { fill: transparent; stroke: var(--sel); stroke-width: 2; stroke-dasharray: 5 4; }
         .comp .art { pointer-events: none; }
-        .sym-text { fill: var(--wire); }
-        .comp-label { font-size: 12px; fill: var(--text-2); font-weight: 500; pointer-events: none; }
-        .ghost-schematic .comp-label { display: none; }
+        .sym-text { fill: var(--wire); stroke: none; }
+
 
         .pin-hit { fill: transparent; stroke: none; cursor: crosshair; }
-        .comp:hover .pin-hit { fill: var(--wire-soft); }
+
         /* 连线中选中的接线柱：画成空心圈，不要实心 —— 里面是红/黑的接线柱，
            填实了就看不出选的是哪一柱 */
         .pin-active { fill: none; stroke: var(--sel); stroke-width: 3; }
 
+        #stage .layer-routes, .layer-caps, .pin-active, .preview { pointer-events: none; }
+        #stage .pin-hit { pointer-events: all; }
+        .pin-hit:hover, .pin.target .pin-hit, .wiring .pin-hit {
+            stroke: var(--sel); stroke-width: 1.6; fill: #429aff20;
+        }
+        .wiring .pin.target .pin-hit { stroke: #37ca99; stroke-width: 3; fill: #37ca9940; }
+        #drag-preview .sym-text { fill: currentColor; }
+        #stage [data-slider] { pointer-events: all; cursor: ew-resize; }
+        .preview { stroke: var(--sel); stroke-width: 2.5; stroke-dasharray: 6 4; fill: none; }
+        .comp-label { pointer-events: none; font: 500 18px Arial, sans-serif; fill: #f5f5f5; }
+        #canvas.physical {
+            --sel: #7dc1ff;
+            --wire-soft: #ffffff0d;
+            background: radial-gradient(circle at 1px 1px, #ffffff12 .95px, transparent 1px) 0 0 / 24px 24px, #141619;
+        }
+        #hint:empty { display:none; }
         #hint {
-            position: absolute; left: 12px; bottom: 12px; right: 12px;
-            background: var(--surface-card); border: 1px solid var(--border);
+            position: absolute; left: 50%; bottom: 62px; transform: translateX(-50%); width: max-content; max-width: 94%;
+            background: var(--canvas); border: 1px solid var(--border);
             border-radius: 6px; padding: 7px 11px; font-size: 12px; color: var(--text-2);
             box-shadow: 0 2px 10px rgba(0, 0, 0, .08); pointer-events: none;
         }
@@ -218,68 +213,144 @@
             font-size: 11px; color: var(--text-3); flex-shrink: 0;
         }
         #help { color: var(--text-3); }
+        [hidden], #float-tools > button[hidden] { display: none !important; }
+        h1 { position: fixed; z-index: 10000; left: 50%; top: 0; transform: translateX(-50%); font-size: 15px; line-height: 44px; }
+        #toolbar { padding: 10px 14px; gap: 7px; }
+        #toolbar button, #zoom button { min-height: 32px; }
+        #toolbar .viewgroup { background: var(--surface-soft); border-radius: 9px; padding: 2px; }
+        .viewbtn, .viewbtn + .viewbtn { border: none; border-radius: 6px; background: transparent; }
+        .viewbtn.on, button.primary { background: var(--ink); color: var(--canvas); }
+        #toolbar .icon { font-size: 19px; width: 34px; padding: 0; }
+        #palette { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 7px; padding: 0 12px; }
+        .pbtn { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 2px; font-size: 12px; cursor: grab; touch-action: none; background: var(--surface-soft); border-radius: 9px; }
+        .pbtn:hover { border-color: var(--primary); background: var(--surface-card); }
+        .pbtn svg { width: 80px; height: clamp(30px, 5vh, 48px); pointer-events: none; }
+        #palette-title, .sec { display: flex; justify-content: space-between; align-items: center; font-size: 13px; color: var(--ink); letter-spacing: normal; padding: 12px; font-weight: 600; }
+        #palette-title small { color: var(--muted); font-size: 11px; font-weight: 400; }
+        .sec { margin-top: 14px; padding-bottom: 4px; }
+        #inspector input { accent-color: var(--primary); min-width: 0; }
+        #inspector select { color: var(--ink); background: var(--surface-soft); border: 1px solid var(--border); border-radius: 5px; }
+        #issues .issue { display:block; width:100%; background:none; border:0; text-align:left; line-height:1.6; }
+        #issues button:hover { text-decoration: underline; }
+        #issues .warn { color: #99512f; }
+        #issues .ok { color: #298766; }
+        [data-theme=dark] #issues .ok { color: #64ce98; }
+        [data-theme=dark] #issues .warn { color: #ffbc74; }
+        #zoom { position:absolute; right:14px; bottom:14px; display:flex; align-items:center; padding:3px; border:1px solid var(--border); border-radius:10px; background:var(--canvas); box-shadow:0 2px 8px #0001; }
+        #zoom button { border:none; padding:5px 9px; font-size:12px; font-variant-numeric:tabular-nums; }
+        #zoom .step { font-size:18px; padding:0 10px; }
+        #inspector [data-end] { flex:1; padding:5px 1px; }
+        #float-action { background:#187b62; }
+        #empty { position:absolute; left:50%; top:43%; transform:translate(-50%,-50%); text-align:center; color:var(--muted); pointer-events:none; line-height:2; width:90%; }
+        .physical #empty { color:#bcc3cf; }
+        #empty b { display:block; font-size:18px; }
+        #status { padding:8px 14px; }
+        #status-left { white-space: nowrap; }
+        #details-toggle { display:none; }
+        #export-menu { position:relative; }
+        #export-menu summary { cursor:pointer; padding:7px 14px; border-radius:7px; background:var(--ink); color:var(--canvas); list-style:none; }
+        #export-menu summary::-webkit-details-marker {display:none}
+        #export-menu div { position:absolute; z-index:10; right:0; top:40px; padding:5px; width:142px; background:var(--canvas); border:1px solid var(--border); border-radius:10px; box-shadow:0 6px 20px #0002; }
+        #export-menu button { display:block; width:100%; text-align:left; border:none; }
+        #drag-preview { position:fixed; pointer-events:none; z-index:10001; opacity:.85; transform:translate(-50%,-50%); }
+        @media (max-width: 1050px) { #help {display:none} }
+        @media (max-width: 800px) {
+            #toolbar { gap:4px; padding:5px; }
+            #toolbar button, #export-menu summary { padding:5px 7px; }
+            #toolbar .sep {display:none}
+            #main {flex-direction:column}
+            #sidebar {width:100%; overflow:visible; padding:0; border:0;}
+            #palette-title { display:none; }
+            #palette { display:flex; overflow-x:auto; padding:6px; gap:5px; }
+            .pbtn { flex:none; width:76px; padding:3px 0; font-size:11px; touch-action:pan-x; }
+            .pbtn svg {width:68px; height:32px}
+            #details {display:none; position:absolute; z-index:8; bottom:48px; left:8px; width:212px; max-height:50%; overflow:auto; background:var(--canvas); border-radius:10px; border:1px solid var(--border)}
+            #details.open {display:block}
+            #details-toggle {display:block; font-size:12px; padding:5px 8px}
+            #status {gap:4px; padding:5px 8px}
+            #status-left {overflow:hidden; text-overflow:ellipsis}
+            #zoom {right:8px;bottom:8px}
+            #toolbar .spacer {flex-basis:auto}
+        }
+        @media (max-width: 480px) {
+            #toolbar .spacer {flex-basis:100%; height:0}
+            #toolbar {justify-content:center}
+            #toolbar #btn-share {margin-left:auto}
+            #toolbar #btn-import {margin-left:4px}
+            #toolbar #btn-demo {margin-left:auto}
+        }
     </style>
 </head>
-
 <body>
+    <h1>电路画板</h1>
+    <svg id="materials" width="0" height="0" style="position:absolute" aria-hidden="true"></svg>
     <div id="app">
         <div id="toolbar">
-            <div class="viewgroup">
-                <button class="viewbtn" data-view="pictorial" title="实物图（接线柱面板上的实物）">实物图</button>
-                <button class="viewbtn" data-view="schematic" title="电路图（GB/T 4728 符号）">电路图</button>
+            <div class="viewgroup" aria-label="切换视图">
+                <button class="viewbtn" data-view="pictorial" title="转换为实物图">实物图</button>
+                <button class="viewbtn" data-view="schematic" title="转换为电路图">电路图</button>
             </div>
             <div class="sep"></div>
-            <button id="btn-convert" class="primary" title="实物图 ⇄ 电路图，基于同一份连通关系互转">⇄ 一键转换</button>
-            <button id="btn-tidy" title="按规范重新排布当前视图">↺ 自动排布</button>
-            <div class="sep"></div>
-            <button id="btn-undo" title="撤销 ⌘/Ctrl+Z">撤销</button>
-            <button id="btn-redo" title="重做 ⌘/Ctrl+Shift+Z">重做</button>
-            <div class="sep"></div>
-            <button id="btn-demo" title="载入示例电路">示例</button>
+            <button id="btn-undo" class="icon" title="撤销 ⌘/Ctrl+Z" aria-label="撤销">↶</button>
+            <button id="btn-redo" class="icon" title="重做 ⌘/Ctrl+Shift+Z" aria-label="重做">↷</button>
+            <button id="btn-tidy" title="重新排布当前视图">自动排布</button>
+            <button id="btn-demo">示例</button>
             <button id="btn-clear">清空</button>
             <div class="spacer"></div>
-            <button id="btn-fit" title="缩放到合适大小">适应画布</button>
-            <button id="btn-reset-view" title="重置缩放">1:1</button>
-            <div class="sep"></div>
-            <button id="btn-png" title="导出 PNG">PNG</button>
-            <button id="btn-svg" title="导出 SVG">SVG</button>
-            <button id="btn-json" title="导出 JSON">JSON</button>
-            <button id="btn-import" title="导入 JSON">导入</button>
-            <button id="btn-share" title="复制分享链接">分享</button>
+            <button id="btn-import">导入</button>
+            <button id="btn-share">分享</button>
+            <details id="export-menu">
+                <summary>导出 ▾</summary>
+                <div>
+                    <button id="btn-png">PNG 高清图片</button>
+                    <button id="btn-svg">SVG 矢量图</button>
+                    <button id="btn-json">JSON 可编辑文件</button>
+                </div>
+            </details>
             <input type="file" id="file-input" accept="application/json,.json" hidden>
         </div>
-
         <div id="main">
             <div id="sidebar">
+                <div id="palette-title">元件库<small>点击或拖入画布</small></div>
                 <div id="palette"></div>
-                <div class="sec">元件属性</div>
-                <div id="inspector"></div>
-                <div class="sec">电路检查</div>
-                <div id="issues"></div>
+                <div id="details">
+                    <div class="sec">属性</div>
+                    <div id="inspector"></div>
+                    <div class="sec">接线检查</div>
+                    <div id="issues"></div>
+                </div>
             </div>
-
             <div id="canvasWrap">
                 <div id="canvas">
                     <svg id="stage" xmlns="http://www.w3.org/2000/svg"></svg>
+                    <div id="empty" hidden><b>从元件库添加第一个元件</b>点击两个接线柱，或从一个接线柱拖到另一个</div>
                     <div id="float-tools" hidden>
-                        <button id="float-rot" title="按住拖动旋转元件（按住 Shift 做 1° 微调）">⟳ 旋转</button>
-                        <button id="float-del" title="删除选中项（也可按 Delete）">✕ 删除</button>
+                        <button id="float-action"></button>
+                        <button id="float-rot" title="点击旋转 90°，拖动自由旋转，Shift 微调">↻ 旋转</button>
+                        <button id="float-del" title="删除选中项（Delete）">删除</button>
                     </div>
-                    <div id="hint"></div>
+                    <div id="hint" role="status"></div>
+                    <div id="zoom">
+                        <button id="zoom-out" class="step" aria-label="缩小">−</button>
+                        <button id="btn-reset-view" title="恢复 100% 缩放">100%</button>
+                        <button id="zoom-in" class="step" aria-label="放大">+</button>
+                        <button id="btn-fit">适应画布</button>
+                    </div>
                 </div>
                 <div id="status">
                     <span id="status-left"></span>
                     <span class="spacer" style="flex:1"></span>
-                    <span id="help">单击引脚连线 · 单击选中（上方可旋转/删除） · 双击旋转 · Delete 删除 · 滚轮缩放 · 拖空白平移</span>
+                    <span id="help">点按或拖动接线柱连线 · 拖空白平移 · 滚轮缩放 · Esc 取消</span>
+                    <button id="details-toggle">属性与检查</button>
                 </div>
             </div>
         </div>
     </div>
-
-    <script src="parts.js"></script>
-    <script src="netlist.js"></script>
-    <script src="layout.js"></script>
-    <script src="app.js"></script>
+    <script src="pictorial.js?v=20261230b"></script>
+    <script src="parts.js?v=20261230b"></script>
+    <script src="netlist.js?v=20261230b"></script>
+    <script src="layout.js?v=20261230b"></script>
+    <script src="app.js?v=20261230b"></script>
 </body>
 
 </html>

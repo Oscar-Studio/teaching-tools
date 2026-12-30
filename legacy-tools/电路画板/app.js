@@ -35,7 +35,6 @@
     pendingPin: null,        // 连线中：起点 {c, p}
     selWireGroup: null,      // 当前合并段包含的导线 id 列表
     drag: null,              // 拖拽中
-    pan: null,               // 平移中
     scale: 1,
     tx: 0,
     ty: 0
@@ -100,27 +99,29 @@
     invalidate();
   }
   function commit(label) {
+    var next = snapshot();
+    if (prev === next) { render(); renderInspector(); return; }
     history.push(prev);
     if (history.length > 80) history.shift();
     future.length = 0;
-    prev = snapshot();
+    prev = next;
     save();
     render();
-    void label;
+    renderInspector();
   }
   function undo() {
     if (!history.length) return;
     future.push(snapshot());
     restore(history.pop());
     prev = snapshot();
-    save(); renderViewBtns(); render();
+    resetInteraction(); save(); renderViewBtns(); render(); renderInspector(); fitView();
   }
   function redo() {
     if (!future.length) return;
     history.push(prev);
     restore(future.pop());
     prev = snapshot();
-    save(); renderViewBtns(); render();
+    resetInteraction(); save(); renderViewBtns(); render(); renderInspector(); fitView();
   }
 
   /* =====================================================
@@ -131,19 +132,77 @@
       localStorage.setItem(STORE_KEY, JSON.stringify({
         components: state.components, wires: state.wires,
         view: state.view, autoLayout: state.autoLayout, seq: state.seq,
-        viewPos: state.viewPos, laidOut: state.laidOut, v: 2
+        viewPos: state.viewPos, laidOut: state.laidOut, v: 3
       }));
     } catch (e) { /* 隐私模式下忽略 */ }
   }
+  // JSON、分享链接和本地草稿走同一套入口，验证通过再替换画布。
+  function readCircuit(data) {
+    if (!Array.isArray(data.components) || !Array.isArray(data.wires)) throw Error('格式错误');
+    var ids = new Set(), seq = Number.isSafeInteger(data.seq) ? data.seq : 1;
+    function register(id) {
+      if (typeof id !== 'string' || !/^[\w-]+$/.test(id) || id in Object.prototype || ids.has(id)) throw Error('编号错误');
+      ids.add(id);
+      var n = Number(id.match(/\d+$/)?.[0]);
+      if (Number.isSafeInteger(n)) seq = Math.max(seq, n+1);
+    }
+    function position(p) {
+      return {x:Number.isFinite(p.x) ? p.x : 0, y:Number.isFinite(p.y) ? p.y : 0, rot:Number.isFinite(p.rot) ? p.rot : 0};
+    }
+    var viewPos = {pictorial:{},schematic:{}};
+    var components = data.components.map(c => {
+      register(c.id);
+      if (!Parts.ids.includes(c.part)) throw Error('未知元件');
+      for (var v of Object.keys(viewPos)) {
+        var pos = data.viewPos?.[v]?.[c.id];
+        if (pos) viewPos[v][c.id] = position(pos);
+      }
+      var props = {};
+      for (var key of ['closed','low','upperLeft','lowerRight']) {
+        if (typeof c.props?.[key] === 'boolean') props[key] = c.props[key];
+      }
+      if (Number.isFinite(c.props?.pct)) props.pct = Math.max(0, Math.min(1, c.props.pct));
+      return {id:c.id,part:c.part,...position(c),props};
+    });
+    var componentIds = new Set(ids);
+    var wires = data.wires.map(w => {
+      register(w.id);
+      for (var ref of [w.a,w.b]) {
+        if (!componentIds.has(ref.c) || !['a','b'].includes(ref.p)) throw Error('导线端点错误');
+      }
+      return {id:w.id,a:w.a,b:w.b};
+    });
+    var laidOut = {...data.laidOut};
+    if ((data.version || data.v || 1) < 3 && laidOut.pictorial) {
+      // 旧版默认示例由首次访问自动保存，只升级完全未挪动的模板。
+      var original = [[132,312,90],[328,112,0],[644,112,0],[1032,112,0],[1032,332,0]];
+      if (components.map(c => c.part).join() === 'battery,switch,ammeter,bulb,voltmeter' &&
+          components.every((c,i) => {
+            var pos = viewPos.pictorial[c.id];
+            return pos && [pos.x,pos.y,pos.rot].join() === original[i].join();
+          })) laidOut.pictorial = false;
+      // 旧元件较小，空间不足时等比拉开中心距，保留手动摆放的相对位置和角度。
+      var placed = components.filter(c => viewPos.pictorial[c.id]);
+      for (var factor = 1; factor < 4; factor *= 1.25) {
+        var collision = placed.some(c => !boxFree({part:c.part,...viewPos.pictorial[c.id]},c.id,'pictorial',viewPos,placed));
+        if (!collision) break;
+        placed.forEach(c => {
+          var pos = viewPos.pictorial[c.id];
+          pos.x *= 1.25; pos.y *= 1.25;
+        });
+      }
+    }
+    restore(JSON.stringify({components,wires,seq,view:data.view,viewPos,laidOut}));
+    ensureViewLayout(state.view,false);
+  }
+
+
   function load() {
     try {
       var raw = localStorage.getItem(STORE_KEY);
       if (!raw) return false;
-      var d = JSON.parse(raw);
-      var legacy = !d.laidOut || !d.viewPos;
-      restore(raw);
-      if (legacy) state.laidOut = { pictorial: false, schematic: false };
-      return state.components.length > 0;
+      readCircuit(JSON.parse(raw));
+      return true;
     } catch (e) { return false; }
   }
 
@@ -151,7 +210,7 @@
     saveCurrentPositions();
     var json = JSON.stringify({
       c: state.components, w: state.wires, s: state.seq,
-      v: state.view, vp: state.viewPos, lo: state.laidOut
+      v: state.view, vp: state.viewPos, lo: state.laidOut, version:3
     });
     return btoa(unescape(encodeURIComponent(json))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   }
@@ -164,7 +223,7 @@
       return {
         components: d.c, wires: d.w, seq: d.s || 1,
         view: d.v ? validView(d.v) : null,
-        viewPos: d.vp || null, laidOut: d.lo || null
+        viewPos: d.vp || null, laidOut: d.lo || null, version:d.version
       };
     } catch (e) { return null; }
   }
@@ -191,14 +250,14 @@
     if (state.components.length) state.laidOut[state.view] = true;
   }
 
-  function boxFree(inst, ignoreId, view, posMap) {
+  function boxFree(inst, ignoreId, view, posMap, components = state.components) {
     var b = Parts.bbox(inst, view);
-    return !state.components.some(function (o) {
+    return !components.some(function (o) {
       if (o.id === ignoreId) return false;
       var p = posMap && posMap[o.id] ? posMap[o.id] : o;
       var ob = Parts.bbox({ part: o.part, x: p.x, y: p.y, rot: p.rot || 0 }, view);
-      return b.x < ob.x + ob.w + 8 && b.x + b.w + 8 > ob.x &&
-             b.y < ob.y + ob.h + 8 && b.y + b.h + 8 > ob.y;
+      return b.x < ob.x + ob.w + 48 && b.x + b.w + 48 > ob.x &&
+             b.y < ob.y + ob.h + 48 && b.y + b.h + 48 > ob.y;
     });
   }
 
@@ -259,7 +318,7 @@
   function getRouteBundle() {
     var buses = viewBuses[state.view] || [];
     var key = state.view + '|' + JSON.stringify(buses) + '|' +
-      state.components.map(function (c) { return [c.id, c.part, Math.round(c.x * 10) / 10, Math.round(c.y * 10) / 10, c.rot || 0].join(','); }).join(';') +
+      state.components.map(function (c) { return [c.id, c.part, Math.round(c.x * 10) / 10, Math.round(c.y * 10) / 10, c.rot || 0, c.props.low, c.props.upperLeft, c.props.lowerRight].join(','); }).join(';') +
       '|' + state.wires.map(function (w) { return [w.id, w.a.c, w.a.p, w.b.c, w.b.p].join(','); }).join(';');
     if (!routeBundle || key !== routeCacheKey) {
       routeBundle = Layout.routeAll(state, {
@@ -289,6 +348,7 @@
 
     var gRoutes = el('g', { class: 'layer-routes' });
     var gHits = el('g', { class: 'layer-hits' });
+    var caps = el('g', {class:'layer-caps'});
     var gComps = el('g', { class: 'layer-comps' });
 
     bundle.segments.forEach(function (s) {
@@ -297,6 +357,9 @@
     bundle.junctions.forEach(function (p) {
       gRoutes.appendChild(el('circle', { cx: p.x, cy: p.y, r: 4, class: 'junction-dot', style: '--wc:' + Layout.WIRE_COLOR }));
     });
+    if (ui.rewire) {
+      gRoutes.appendChild(el('path', {d:bundle.byWire[ui.rewire.id].d, class:'wire-sel-overlay', 'stroke-dasharray':'5 4'}));
+    }
     if (ui.selWire && bundle.byWire[ui.selWire]) {
       gRoutes.appendChild(el('path', { d: bundle.byWire[ui.selWire].d, class: 'wire-sel-overlay' }));
     }
@@ -307,26 +370,38 @@
         'data-wire': s.wireIds[0], 'data-wires': s.wireIds.join(',')
       }));
     });
-    state.components.forEach(function (c) { gComps.appendChild(renderComp(c, an)); });
-
-    vp.appendChild(gRoutes);
-    vp.appendChild(gHits);
-    vp.appendChild(gComps);
+    state.components.forEach(function (c) {
+      gComps.appendChild(renderComp(c));
+      if (state.view === 'pictorial') {
+        var cap = el('g', { transform: 'translate('+c.x+','+c.y+') rotate('+c.rot+')' });
+        cap.innerHTML = Parts.get(c.part).caps;
+        caps.appendChild(cap);
+      }
+    });
+    vp.append(gHits, gComps, gRoutes, caps);
+    if (ui.pendingPin) vp.appendChild(el('path', {class:'preview'}));
     svg.appendChild(vp);
-
+    svg.classList.toggle('wiring', !!ui.pendingPin);
+    $('#canvas').classList.toggle('physical', state.view === 'pictorial');
+    $('#empty').hidden = !!state.components.length;
+    $('#btn-undo').disabled = !history.length;
+    $('#btn-redo').disabled = !future.length;
+    for (var id of ['clear','tidy','fit','png','svg','share']) $('#btn-'+id).disabled = !state.components.length;
+    transformStage();
     renderStatus(an);
     renderIssuePanel(an);
-    updateFloatTools();
   }
 
+  function labelFor(c) {
+    var code = Parts.get(c.part).code;
+    var group = state.components.filter(o => Parts.get(o.part).code === code);
+    return code + (group.length === 1 ? '' : String(group.indexOf(c)+1).replace(/\d/g, n => '₀₁₂₃₄₅₆₇₈₉'[n]));
+  }
   function pinLabel(ref) {
-    var c = byId(ref.c);
-    if (!c) return ref.c + ' ' + ref.p;
-    var def = Parts.get(c.part);
-    var same = state.components.filter(function (o) { return o.part === c.part; });
-    var name = def.short + (same.length > 1 ? (same.indexOf(c) + 1) : '');
-    var pin = def.fixedPosts ? ref.p + (ref.p === 'a' ? '(+)' : '(−)') : ref.p;
-    return name + ' ' + pin;
+    var c = byId(ref.c), def = Parts.get(c.part);
+    var pin = def.fixedPosts ? (ref.p === 'a' ? '正极' : '负极') : ref.p.toUpperCase();
+    if (c.part === 'rheostat') pin = ref.p === 'a' ? '滑片端' : '电阻丝端';
+    return labelFor(c) + ' ' + def.short + ' ' + pin;
   }
 
   function wireById(id) {
@@ -340,10 +415,10 @@
     });
   }
 
-  function renderComp(c, an) {
+  function renderComp(c) {
     var def = Parts.get(c.part);
     var g = el('g', {
-      class: 'comp' + (ui.sel === c.id ? ' sel' : '') + ' ghost-' + state.view,
+      class: 'comp' + (ui.sel === c.id ? ' sel' : ''),
       'data-id': c.id,
       transform: 'translate(' + c.x + ',' + c.y + ')'
     });
@@ -355,7 +430,7 @@
     }));
 
     var inner = el('g', { transform: c.rot ? 'rotate(' + c.rot + ')' : '' });
-    var art = state.view === 'schematic' ? def.schematic(c.props) : def.pictorial(c.props);
+    var art = state.view === 'schematic' ? def.schematic(c.props) : def.body(c.props);
     var body = el('g', { class: 'art' });
     body.innerHTML = art;
     if (state.view === 'schematic') {
@@ -367,40 +442,35 @@
           n.setAttribute('stroke-width', Parts.SW);
         }
       });
-    } else {
-      body.setAttribute('style', postVarCss(Layout.postColors(an, c)));
     }
     applyUprightTags(body, c.rot || 0);
     inner.appendChild(body);
 
-    def.pins.forEach(function (p) {
-      var g2 = el('g', { class: 'pin', 'data-pin': p.id });
-      g2.appendChild(el('circle', { cx: p.x, cy: p.y, r: 7, class: 'pin-hit' }));
-      if (ui.pendingPin && ui.pendingPin.c === c.id && ui.pendingPin.p === p.id) {
-        g2.appendChild(el('circle', { cx: p.x, cy: p.y, r: 11, class: 'pin-active' }));
+    var pins = state.view === 'schematic' ? def.pins : def.posts;
+    pins.forEach(function (p) {
+      var g2 = el('g', { class:'pin', 'data-pin':p.id, 'data-option':p.option || '' });
+      g2.appendChild(el('circle', { cx:p.x, cy:p.y, r:state.view === 'schematic' ? 9 : 12, class:'pin-hit' }));
+      var pending = ui.pendingPin;
+      if (pending && pending.c === c.id && pending.p === p.id && pending.option === (p.option || '')) {
+        g2.appendChild(el('circle', {cx:p.x, cy:p.y, r:14, class:'pin-active'}));
       }
       inner.appendChild(g2);
     });
     g.appendChild(inner);
 
-    var vertical = Math.abs((c.rot || 0) % 180) === 90;
-    var label = el('text', vertical
-      ? { x: b.w / 2 + 14, y: 4, 'text-anchor': 'start', class: 'comp-label' }
-      : { x: 0, y: b.h / 2 + 18, 'text-anchor': 'middle', class: 'comp-label' });
-    label.textContent = def.short;
-    g.appendChild(label);
+    if (state.view === 'pictorial') {
+      var label = el('text', {x:c.props.low && !c.rot ? -18 : 0, y:b.h/2 + 17, 'text-anchor':'middle', class:'comp-label'});
+      label.textContent = labelFor(c);
+      g.appendChild(label);
+    }
     return g;
   }
 
   function renderStatus(an) {
-    var nets = an.netInfo.nets.length;
-    var loads = state.components.filter(function (c) {
-      return Parts.get(c.part).category === 'load';
-    }).length;
-    $('#status-left').textContent =
-      '元件 ' + state.components.length + ' · 导线 ' + state.wires.length +
-      ' · 节点 ' + nets + ' · 用电器 ' + loads +
-      (an.source ? ' · ' + topologyName(an) : '');
+    $('#status-left').textContent = '元件 ' + state.components.length + ' · 导线 ' + state.wires.length +
+      (an.source ? ' · ' + topologyName(an) : '') +
+      (state.components.some(c => c.part === 'switch' && !c.props.closed) ? ' · 有开关断开' : '');
+    $('#details-toggle').textContent = '属性与检查' + (an.issues.length && state.components.length ? ' ('+an.issues.length+')' : '');
   }
 
   function topologyName(an) {
@@ -412,151 +482,268 @@
 
   function renderIssuePanel(an) {
     var box = $('#issues');
+    if (!state.components.length) { box.textContent = '等待添加元件'; return; }
     if (!an.issues.length) {
-      box.innerHTML = '<div class="ok">✓ 连接正常，拓扑成立</div>';
+      box.innerHTML = '<div class="ok">✓ 未发现接线问题</div>';
       return;
     }
     box.innerHTML = an.issues.map(function (i) {
-      return '<div class="issue ' + i.level + '">' +
-        (i.level === 'error' ? '✕ ' : '! ') + esc(i.msg) + '</div>';
+      var tag = i.comp ? 'button' : 'div';
+      var target = i.comp ? ' data-comp="'+esc(i.comp)+'"' : '';
+      return '<'+tag+target+' class="issue '+i.level+'">' +
+        (i.comp ? labelFor(byId(i.comp)) + ' · ' : '') + esc(i.msg) + '</'+tag+'>';
     }).join('');
   }
 
-  /* =====================================================
-   * 交互
-   * ===================================================== */
+  function world(e) {
+    var b = $('#canvas').getBoundingClientRect();
+    return { x: (e.clientX - b.left - ui.tx) / ui.scale, y: (e.clientY - b.top - ui.ty) / ui.scale };
+  }
+
+  function zoomAt(scale, x, y) {
+    var box = $('#canvas');
+    x ??= box.clientWidth / 2;
+    y ??= box.clientHeight / 2;
+    scale = Math.min(4, Math.max(.12, scale));
+    ui.tx = x - (x - ui.tx) * scale / ui.scale;
+    ui.ty = y - (y - ui.ty) * scale / ui.scale;
+    ui.scale = scale;
+    transformStage();
+  }
+
+  function transformStage() {
+    $('#stage > g').setAttribute('transform', `translate(${ui.tx} ${ui.ty}) scale(${ui.scale})`);
+    $('#btn-reset-view').textContent = Math.round(ui.scale * 100) + '%';
+    updateFloatTools();
+  }
+
+  function resetInteraction() {
+    ui.rewire = ui.drag = ui.pendingPin = ui.sel = ui.selWire = ui.selWireAt = ui.selWireGroup = null;
+    setHint('');
+  }
+
+  // 保存具体的接线柱，直到连线完成才把量程/端子选择写入模型。
+  function pinRef(g) {
+    return { c:g.closest('.comp').dataset.id, p:g.dataset.pin, option:g.dataset.option || '' };
+  }
+  function samePin(a, b) { return a && b && a.c === b.c && a.p === b.p; }
+  function nearestPin(e) {
+    var direct = e.target.closest('.pin');
+    if (direct) return direct;
+    var body = e.target.closest('.comp');
+    var best = null, distance = e.pointerType === 'touch' ? 21 : 14;
+    if (body && !ui.pendingPin) distance = Math.min(distance, 24 * ui.scale);
+    for (var g of $$('#stage .pin')) {
+      var r = g.firstElementChild.getBoundingClientRect();
+      var d = Math.hypot(e.clientX - r.left - r.width / 2, e.clientY - r.top - r.height / 2);
+      if (d <= r.width/2) return g;
+      if (d < distance) { distance = d; best = g; }
+    }
+    return best;
+  }
+  function previewWire(e) {
+    var start = $('#stage .pin-active');
+    if (!start) return;
+    var target = nearestPin(e);
+    $('#stage .target')?.classList.remove('target');
+    target?.classList.add('target');
+    function center(circle) {
+      var r = circle.getBoundingClientRect();
+      return world({clientX:r.left + r.width/2, clientY:r.top + r.height/2});
+    }
+    var a = center(start), b = target ? center(target.firstElementChild) : world(e);
+    $('#stage .preview').setAttribute('d', `M${a.x} ${a.y}L${b.x} ${b.y}`);
+  }
+
+  function choosePost(ref) {
+    if (state.view !== 'pictorial') return;
+    var c = byId(ref.c);
+    var alt = Parts.get(c.part).posts.find(p => p.id === ref.p && p.option);
+    if (alt) c.props[alt.option] = !!ref.option;
+  }
+
+  function connect(end) {
+    var start = ui.pendingPin, original = ui.rewire;
+    resetInteraction();
+    if (!end || samePin(start,end)) {
+      if (end && start.option !== end.option) setHint('这两个接线柱共用一个端子，请换接另一端。');
+      render();
+      return;
+    }
+    if (state.wires.some(w => samePin(w.a,start) && samePin(w.b,end) || samePin(w.b,start) && samePin(w.a,end))) {
+      render();
+      setHint('这两个端子已连接。');
+      return;
+    }
+    for (var ref of [start,end]) {
+      if (state.view === 'pictorial' && (Parts.pinFor(byId(ref.c), ref.p, state.view).option || '') !== ref.option &&
+          state.wires.some(w => w !== original && (samePin(w.a,ref) || samePin(w.b,ref)))) {
+        setHint('这个端子已接线。请在属性中切换接线柱，或先删除原导线。');
+        select(ref.c);
+        return;
+      }
+    }
+    choosePost(start);
+    choosePost(end);
+    var a = {c:start.c,p:start.p}, b = {c:end.c,p:end.p};
+    if (original) Object.assign(original,{a,b});
+    else state.wires.push({id:uid('w'),a,b});
+    viewBuses = {pictorial:null,schematic:null};
+    invalidate();
+    commit('wire');
+  }
 
   function bindCanvas() {
     var svg = $('#stage');
-    var box = $('#canvas');
-
-    box.addEventListener('pointerdown', function (e) {
-      var pinG = e.target.closest('.pin');
-      var compG = e.target.closest('.comp');
-      var wireG = e.target.closest('.wire-hit');
-
-      if (pinG && compG) {
-        onPinClick(compG.getAttribute('data-id'), pinG.getAttribute('data-pin'));
-        return;
-      }
-      if (compG) {
-        var id = compG.getAttribute('data-id');
-        select(id);
-        var c = byId(id);
-        // 抓取偏移必须换算到 SVG 世界坐标：clientX 是屏幕坐标，c.x 是世界坐标，
-        // 两者直接相减会在缩放/平移不为 0 时把元件甩飞。
-        var r0 = box.getBoundingClientRect();
-        var wx = (e.clientX - r0.left - ui.tx) / ui.scale;
-        var wy = (e.clientY - r0.top - ui.ty) / ui.scale;
-        ui.drag = { id: id, grabDX: wx - c.x, grabDY: wy - c.y, moved: false };
-        box.setPointerCapture(e.pointerId);
-        return;
-      }
-      if (wireG) {
-        var r0 = box.getBoundingClientRect();
-        var at = {
-          x: (e.clientX - r0.left - ui.tx) / ui.scale,
-          y: (e.clientY - r0.top - ui.ty) / ui.scale
-        };
-        var group = (wireG.getAttribute('data-wires') || wireG.getAttribute('data-wire')).split(',').filter(Boolean);
-        var pickId = group[0] || wireG.getAttribute('data-wire');
-        if (group.length > 1 && ui.selWireAt) {
-          var dist = Math.hypot(at.x - ui.selWireAt.x, at.y - ui.selWireAt.y);
-          var curIdx = group.indexOf(ui.selWire);
-          if (dist < 24 / ui.scale && curIdx >= 0) pickId = group[(curIdx + 1) % group.length];
+    var lastTap = null, pinch = null;
+    // 第二根手指落下时取消单指编辑，保持双指中心下的世界坐标不变。
+    function span(touches) {
+      var [a,b] = touches, rect = svg.getBoundingClientRect();
+      return {x:(a.clientX+b.clientX)/2-rect.left, y:(a.clientY+b.clientY)/2-rect.top,
+        distance: Math.max(1,Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY))};
+    }
+    svg.addEventListener('touchstart', e => {
+      if (e.touches.length !== 2) return;
+      cancelEdit();
+      lastTap = null;
+      var mid = span(e.touches);
+      pinch = {...mid, scale:ui.scale, tx:ui.tx, ty:ui.ty};
+    });
+    svg.addEventListener('touchmove', e => {
+      if (!pinch || e.touches.length !== 2) return;
+      var mid = span(e.touches);
+      ui.scale = Math.max(.12, Math.min(4, pinch.scale*mid.distance/pinch.distance));
+      ui.tx = mid.x - (pinch.x-pinch.tx)*ui.scale/pinch.scale;
+      ui.ty = mid.y - (pinch.y-pinch.ty)*ui.scale/pinch.scale;
+      transformStage();
+    });
+    svg.addEventListener('touchend', () => { pinch = null; });
+    svg.addEventListener('pointerdown', function (e) {
+      if (e.button !== 0 || !e.isPrimary || ui.drag) return;
+      $('#details').classList.remove('open');
+      var pin = nearestPin(e), pos = world(e);
+      var comp = e.target.closest('.comp'), wire = e.target.closest('.wire-hit');
+      var d = { pointer:e.pointerId, x:e.clientX, y:e.clientY, moved:false };
+      svg.setPointerCapture(e.pointerId);
+      if (pin) {
+        lastTap = null;
+        if (!ui.pendingPin) {
+          resetInteraction();
+          ui.pendingPin = pinRef(pin);
+          d.first = true;
+          render();
+          renderInspector();
+          setHint(pinLabel(ui.pendingPin) + ' · 选择另一端，点空白取消');
         }
-        selectWire(pickId, at, group);
-        ui.pan = { x: e.clientX, y: e.clientY, tx: ui.tx, ty: ui.ty };
-        box.setPointerCapture(e.pointerId);
-        return;
+        d.mode = 'wire';
+      } else {
+        if (ui.pendingPin) { resetInteraction(); render(); }
+        setHint('');
+        if (comp) {
+          d.id = comp.dataset.id;
+          var c = byId(d.id);
+          d.mode = e.target.closest('[data-slider]') ? 'slider' : 'move';
+          d.start = {x:c.x,y:c.y,pct:c.props.pct};
+          d.dx = pos.x - c.x;
+          d.dy = pos.y - c.y;
+          select(c.id);
+        } else {
+          lastTap = null;
+          if (wire) {
+            var group = wire.dataset.wires.split(',');
+            var index = group.indexOf(ui.selWire);
+            var cycle = index >= 0 && ui.selWireAt && Math.hypot(pos.x-ui.selWireAt.x,pos.y-ui.selWireAt.y) < 24/ui.scale;
+            selectWire(group[cycle ? (index+1)%group.length : 0],pos,group);
+          } else select(null);
+          d.mode = 'pan';
+          d.tx = ui.tx;
+          d.ty = ui.ty;
+        }
       }
-      // 空白 → 取消选择 / 画布平移
-      select(null);
-      ui.pendingPin = null;
-      ui.pan = { x: e.clientX, y: e.clientY, tx: ui.tx, ty: ui.ty };
-      box.setPointerCapture(e.pointerId);
+      ui.drag = d;
     });
 
-    box.addEventListener('pointermove', function (e) {
-      if (ui.drag) {
-        var c = byId(ui.drag.id);
-        if (!c) return;
-        var r = box.getBoundingClientRect();
-        c.x = snap((e.clientX - r.left - ui.tx) / ui.scale - ui.drag.grabDX);
-        c.y = snap((e.clientY - r.top - ui.ty) / ui.scale - ui.drag.grabDY);
-        ui.drag.moved = true;
-        state.viewPos[state.view][c.id] = { x: c.x, y: c.y, rot: c.rot || 0 };
-        state.laidOut[state.view] = true;
-        viewBuses[state.view] = null;
+    svg.addEventListener('pointermove', function (e) {
+      var d = ui.drag;
+      if (!e.isPrimary || d && e.pointerId !== d.pointer) return;
+      if (ui.pendingPin) previewWire(e);
+      if (!d || !d.moved && Math.hypot(e.clientX-d.x,e.clientY-d.y) < 4) return;
+      d.moved = true;
+      if (d.mode === 'pan') {
+        ui.tx = d.tx + e.clientX - d.x;
+        ui.ty = d.ty + e.clientY - d.y;
+        transformStage();
+      } else if (d.id) {
+        var c = byId(d.id), p = world(e);
+        if (d.mode === 'slider') {
+          var angle = c.rot * Math.PI / 180;
+          var axis = (p.x-c.x)*Math.cos(angle) + (p.y-c.y)*Math.sin(angle);
+          c.props.pct = Math.round(Math.max(0, Math.min(1, axis/144+.5))*100)/100;
+          $('#p-pct').value = c.props.pct * 100;
+          $('#pct-value').textContent = $('#p-pct').value + '%';
+        } else {
+          var x = snap(p.x - d.dx), y = snap(p.y - d.dy);
+          if (c.x === x && c.y === y) return;
+          c.x = x; c.y = y;
+          viewBuses[state.view] = null;
+        }
         render();
-        return;
-      }
-      if (ui.pan) {
-        ui.tx = ui.pan.tx + (e.clientX - ui.pan.x);
-        ui.ty = ui.pan.ty + (e.clientY - ui.pan.y);
-        render();
       }
     });
 
-    box.addEventListener('pointerup', function (e) {
-      if (ui.drag) {
-        if (ui.drag.moved) { commit('move'); } else { select(ui.drag.id); }
-        ui.drag = null;
+    svg.addEventListener('pointerup', function (e) {
+      var d = ui.drag;
+      if (!d || d.pointer !== e.pointerId) return;
+      ui.drag = null;
+      if (d.mode === 'wire') {
+        var target = nearestPin(e);
+        if (!d.first || d.moved) connect(target && pinRef(target));
+      } else if (d.id && d.moved) {
+        lastTap = null;
+        var c = byId(d.id);
+        if (d.mode === 'move' && !boxFree(c,c.id,state.view)) {
+          c.x = d.start.x;
+          c.y = d.start.y;
+          setHint('此处已有元件，已回到原位。');
+        }
+        saveCurrentPositions();
+        commit(d.mode);
+      } else if (d.mode === 'move') {
+        if (lastTap && lastTap.id === d.id && e.timeStamp-lastTap.time < 360) {
+          lastTap = null;
+          rotate90();
+        } else lastTap = {id:d.id,time:e.timeStamp};
       }
-      if (ui.pan) ui.pan = null;
-      try { box.releasePointerCapture(e.pointerId); } catch (err) { /* noop */ }
     });
-
-    box.addEventListener('dblclick', function (e) {
-      var compG = e.target.closest('.comp');
-      if (!compG) return;
-      var c = byId(compG.getAttribute('data-id'));
-      if (!c) return;
-      c.rot = ((c.rot || 0) + 90) % 360;
-      state.viewPos[state.view][c.id] = { x: c.x, y: c.y, rot: c.rot };
-      viewBuses[state.view] = null;
-      invalidate(); commit('rotate');
+    svg.addEventListener('pointercancel', cancelEdit);
+    svg.addEventListener('lostpointercapture', function(e) {
+      if (ui.drag?.pointer === e.pointerId) cancelEdit();
     });
-
-    box.addEventListener('wheel', function (e) {
+    svg.addEventListener('wheel', function (e) {
       e.preventDefault();
-      var r = box.getBoundingClientRect();
-      var mx = e.clientX - r.left, my = e.clientY - r.top;
-      var k = ui.scale * (e.deltaY < 0 ? 1.1 : 1 / 1.1);
-      k = Math.max(0.3, Math.min(3, k));
-      ui.tx = mx - (mx - ui.tx) * (k / ui.scale);
-      ui.ty = my - (my - ui.ty) * (k / ui.scale);
-      ui.scale = k;
-      render();
-    }, { passive: false });
+      if (ui.drag) return;
+      var r = svg.getBoundingClientRect();
+      zoomAt(ui.scale * Math.exp(-Math.sign(e.deltaY) * .10), e.clientX-r.left, e.clientY-r.top);
+      if (ui.pendingPin) previewWire(e);
+    }, {passive:false});
   }
 
+  function cancelEdit() {
+    if (ui.drag?.id) restore(prev);
+    resetInteraction();
+    render();
+    renderInspector();
+  }
   function snap(v) { return Math.round(v / 8) * 8; }
-
-  function onPinClick(compId, pinId) {
-    if (!ui.pendingPin) {
-      ui.pendingPin = { c: compId, p: pinId };
-      render();
-      setHint('已选起点，再点另一个接线柱完成连线；按 Esc 取消。');
-      return;
-    }
-    if (ui.pendingPin.c === compId && ui.pendingPin.p === pinId) {
-      ui.pendingPin = null; render(); return;
-    }
-    var a = ui.pendingPin;
-    // 同名引脚重复连线不重复添加
-    var dup = state.wires.some(function (w) {
-      return (w.a.c === a.c && w.a.p === a.p && w.b.c === compId && w.b.p === pinId) ||
-             (w.a.c === compId && w.a.p === pinId && w.b.c === a.c && w.b.p === a.p);
-    });
-    if (!dup) {
-      state.wires.push({ id: uid('w'), a: { c: a.c, p: a.p }, b: { c: compId, p: pinId } });
-      invalidate();
-      commit('wire');
-    }
-    ui.pendingPin = null;
-    setHint('');
+  function rotate90() {
+    var c = byId(ui.sel);
+    if (!c) return;
+    c.rot = (c.rot + 90) % 360;
+    viewBuses[state.view] = null;
+    saveCurrentPositions();
+    commit('rotate');
   }
+
 
   function select(id) {
     if (ui.sel === id && !ui.selWire) return;
@@ -580,25 +767,88 @@
   /* =====================================================
    * 操作
    * ===================================================== */
-  function addPart(partId, x, y) {
-    var def = Parts.get(partId);
-    saveCurrentPositions();
-    var c = {
-      id: uid('c'), part: partId,
-      x: x == null ? 120 + Math.random() * 200 : x,
-      y: y == null ? 120 + Math.random() * 120 : y,
-      rot: 0, props: {}
-    };
-    state.components.push(c);
-    invalidate();
-    placeMissingInView(state.view);
-    applySavedPositions(state.view);
-    commit('add');
-    select(c.id);
-    setHint('已放入「' + def.name + '」。依次点击两个接线柱即可连线，双击元件可旋转。');
+  function bindPalette() {
+    var palette = $('#palette');
+    var drag = null, dropped = false;
+    palette.addEventListener('pointerdown', function(e) {
+      var b = e.target.closest('.pbtn');
+      if (!b || !e.isPrimary || e.button !== 0) return;
+      dropped = false;
+      drag = {id:b.dataset.part, x:e.clientX, y:e.clientY, pointer:e.pointerId};
+      b.setPointerCapture(e.pointerId);
+    });
+    palette.addEventListener('pointermove', function(e) {
+      if (!drag || drag.pointer !== e.pointerId) return;
+      if (!drag.ghost) {
+        if (Math.hypot(e.clientX-drag.x, e.clientY-drag.y) < 6) return;
+        var ghost = drag.ghost = e.target.querySelector('svg').cloneNode(true);
+        var b = Parts.bbox({part:drag.id,x:0,y:0},state.view);
+        ghost.id = 'drag-preview';
+        ghost.setAttribute('width', b.w * ui.scale);
+        ghost.setAttribute('height', b.h * ui.scale);
+        document.body.appendChild(ghost);
+      }
+      drag.ghost.style.left = e.clientX+'px';
+      drag.ghost.style.top = e.clientY+'px';
+    });
+    function finish(e) {
+      if (!drag || drag.pointer !== e.pointerId) return;
+      var d = drag;
+      drag = null;
+      if (!d.ghost) return;
+      d.ghost.remove();
+      dropped = true;
+      if (e.type === 'pointerup' && document.elementFromPoint(e.clientX,e.clientY)?.closest('#canvas')) {
+        addPart(d.id,world(e));
+      }
+    }
+    palette.addEventListener('pointerup',finish);
+    palette.addEventListener('pointercancel',finish);
+    palette.addEventListener('click', e => {
+      var b = e.target.closest('.pbtn');
+      if (b && (!dropped || !e.detail)) addPart(b.dataset.part);
+    });
   }
 
+  function addPart(partId, at) {
+    var box = $('#canvas');
+    var mid = at || {x:(box.clientWidth/2-ui.tx)/ui.scale, y:(box.clientHeight/2-ui.ty)/ui.scale};
+    var c = {id:'', part:partId, x:snap(mid.x), y:snap(mid.y), rot:0, props:{}};
+    var size = Parts.bbox(c,state.view);
+    var best = Infinity, position;
+    // 在点击位置附近找空位，优先选择当前视口内的位置。
+    for (var ring = 0; ring < 80 && ring * 32 <= best; ring++) {
+      for (var i = -ring; i <= ring; i++) {
+        for (var j = -ring; j <= ring; j++) {
+          if (Math.max(Math.abs(i), Math.abs(j)) !== ring) continue;
+          c.x = snap(mid.x) + i*32; c.y = snap(mid.y) + j*32;
+          var sx = c.x*ui.scale+ui.tx, sy = c.y*ui.scale+ui.ty;
+          var offscreen = Math.min(sx,box.clientWidth-sx) < size.w*ui.scale/2+10 ||
+            Math.min(sy,box.clientHeight-50-sy) < size.h*ui.scale/2+18;
+          var cost = Math.hypot(i,j)*32 + (offscreen && !at ? 220 : 0);
+          if (cost < best && boxFree(c,null,state.view)) {
+            position = {x:c.x,y:c.y}; best = cost;
+          }
+        }
+      }
+    }
+    if (!position) { setHint('请移到空白区域再添加。'); return; }
+    resetInteraction();
+    Object.assign(c,position);
+    c.id = uid('c');
+    state.components.push(c);
+    ui.sel = c.id;
+    saveCurrentPositions();
+    invalidate();
+    commit('add');
+    var r = $('#stage .sel').getBoundingClientRect(), canvas = box.getBoundingClientRect();
+    if (r.left < canvas.left || r.right > canvas.right || r.top < canvas.top || r.bottom > canvas.bottom-40) fitView();
+  }
+
+
   function deleteSelected() {
+    if (ui.drag || !(ui.sel || ui.selWire)) return;
+    viewBuses = {pictorial:null,schematic:null};
     if (ui.selWire) {
       state.wires = state.wires.filter(function (w) { return w.id !== ui.selWire; });
       ui.selWire = null;
@@ -609,6 +859,8 @@
     }
     if (!ui.sel) return;
     var id = ui.sel;
+    delete state.viewPos.pictorial[id];
+    delete state.viewPos.schematic[id];
     state.components = state.components.filter(function (c) { return c.id !== id; });
     state.wires = state.wires.filter(function (w) { return w.a.c !== id && w.b.c !== id; });
     ui.sel = null;
@@ -630,6 +882,10 @@
     if (!a) { box.hidden = true; return; }
     box.hidden = false;
     $('#float-rot').hidden = !ui.sel;
+    var c = byId(ui.sel);
+    var action = $('#float-action');
+    action.hidden = c?.part !== 'switch';
+    if (!action.hidden) action.textContent = c.props.closed ? '断开' : '闭合';
     // 世界坐标 → 画布坐标
     var sx = a.x * ui.scale + ui.tx;
     var sy = a.y * ui.scale + ui.ty - 10;
@@ -637,7 +893,7 @@
     var w = box.offsetWidth, h = box.offsetHeight;
     var boxW = $('#canvas').clientWidth;
     box.style.left = Math.round(Math.max(w / 2 + 4, Math.min(boxW - w / 2 - 4, sx))) + 'px';
-    box.style.top = Math.round(Math.max(h + 4, sy)) + 'px';
+    box.style.top = Math.round(Math.min($("#canvas").clientHeight - 4, Math.max(h + 4, sy))) + 'px';
   }
 
   /**
@@ -654,10 +910,12 @@
     var box = $('#canvas').getBoundingClientRect();
     var cx = box.left + c.x * ui.scale + ui.tx;   // 元件中心的屏幕坐标
     var cy = box.top + c.y * ui.scale + ui.ty;
-    var moved = false;
+    var moved = false, initial = c.rot;
+    var startAngle = Math.atan2(e.clientY - cy, e.clientX - cx);
 
     function onMove(ev) {
-      var deg = Math.atan2(ev.clientY - cy, ev.clientX - cx) * 180 / Math.PI;
+      if (!moved && Math.hypot(ev.clientX-e.clientX, ev.clientY-e.clientY) < 4) return;
+      var deg = initial + (Math.atan2(ev.clientY - cy, ev.clientX - cx) - startAngle) * 180 / Math.PI;
       var step = ev.shiftKey ? 1 : 15;
       c.rot = ((Math.round(deg / step) * step) % 360 + 360) % 360;
       moved = true;
@@ -665,13 +923,17 @@
       viewBuses[state.view] = null;
       render();
     }
-    function onUp() {
+    function onUp(event) {
+      window.removeEventListener("pointercancel", onUp);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
-      if (moved) { renderInspector(); commit('rotate'); }
+      if (event.type === 'pointercancel') { restore(prev); cancelEdit(); }
+      else if (moved) commit('rotate');
+      else rotate90();
     }
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   }
 
   /** 选中项正上方的世界坐标锚点 */
@@ -696,19 +958,7 @@
    */
   function wireAnchor(r, hint) {
     var i;
-    if (hint) {
-      var hx = { x: hint.x, y: hint.y };
-      // 吸附到离点击点最近的横段上
-      var best = null, bestD = Infinity;
-      for (i = 0; i < r.pts.length - 1; i++) {
-        var a = r.pts[i], b = r.pts[i + 1];
-        if (Math.abs(a.y - b.y) > 0.5) continue;
-        var mx = (a.x + b.x) / 2;
-        var d = Math.abs(mx - hx.x) + Math.abs(a.y - hx.y) * 2;
-        if (d < bestD) { bestD = d; best = { x: mx, y: a.y }; }
-      }
-      if (best) return best;
-    }
+    if (hint) return hint;
     var pick = null, pickLen = -1;
     for (i = 0; i < r.pts.length - 1; i++) {
       var p = r.pts[i], q = r.pts[i + 1];
@@ -721,41 +971,32 @@
     return { x: mid.x, y: mid.y };
   }
 
-  function switchToView(target, label) {
+  function switchToView(target) {
     if (target !== 'pictorial' && target !== 'schematic') return;
     if (target === state.view) return;
     saveCurrentPositions();
+    resetInteraction();
     state.view = target;
     invalidate();
     ensureViewLayout(target, false);
-    commit(label);
+    prev = snapshot();
+    save(); render(); renderInspector();
     renderViewBtns();
-    setTimeout(fitView, 0);
-  }
-
-  /** 一键转换：实物图 ⇄ 电路图（回路未闭合或复杂拓扑也允许，自动兜底排布） */
-  function convert() {
-    switchToView(state.view === 'pictorial' ? 'schematic' : 'pictorial', 'convert');
-    var an = getAnalysis();
-    if (state.view === 'schematic') {
-      setHint(an.ok
-        ? '已转换成电路图：主回路为矩形、并联支路对齐，所有导线统一红色。'
-        : '已转换成电路图：未闭合或未接入的部分已自动整齐排列，接线提示见左侧。');
-    } else {
-      setHint('已转换成实物图：连接关系保持不变，所有导线统一红色。');
-    }
+    fitView();
   }
 
   function tidy() {
     if (!state.components.length) { setHint('请先添加元件。'); return; }
     invalidate();
+    resetInteraction();
     ensureViewLayout(state.view, true);
     commit('tidy');
-    setTimeout(fitView, 0);
+    fitView();
     setHint('已按规范重新排布当前视图。');
   }
 
   function loadDemo() {
+    resetInteraction();
     state.components = []; state.wires = []; state.seq = 1;
     var B = 'c1', S = 'c2', A = 'c3', L = 'c4', V = 'c5';
     state.components = [
@@ -784,11 +1025,12 @@
     ensureViewLayout('pictorial', true);
     commit('demo');
     renderViewBtns();
-    setTimeout(fitView, 0);
-    setHint('示例电路：灯泡与电流表串联、电压表并联在灯泡两端。点「一键转换」看电路图。');
+    fitView();
+    setHint('示例中电流表与灯泡串联，电压表并联在灯泡两端。');
   }
 
   function clearAll() {
+    resetInteraction();
     state.components = []; state.wires = [];
     state.viewPos = { pictorial: {}, schematic: {} };
     state.laidOut = { pictorial: false, schematic: false };
@@ -796,91 +1038,38 @@
     ui.sel = null; ui.selWire = null;
     invalidate();
     commit('clear');
-    setHint('已清空。');
+    ui.scale = 1; ui.tx = ui.ty = 0; render(); setHint('已清空，可撤销恢复。');
   }
 
   /* =====================================================
    * 导出
    * ===================================================== */
-  /** 导出的 SVG 是独立文件，页面上的 CSS 变量它一个都没有，
-   *  var() 留着就是无效值（接线柱会变回默认黑）。这里换成具体色值。 */
-  var EXPORT_VARS = {
-    'var(--post-pos)': '#e53935',
-    'var(--post-neg)': '#64748b',
-    'var(--post-plain)': '#94a3b8',
-    'var(--wire-pos)': '#e53935',
-    'var(--wire-neg)': '#e53935',
-    'var(--wire-mid)': '#e53935'
-  };
-  function resolveVars(s, postMap) {
-    s = s.replace(/var\(--post-([ab])\)/g, function (m, pin) {
-      return (postMap && postMap[pin]) || 'var(--post-plain)';
-    });
-    return s.replace(/var\(--(?:post-(?:pos|neg|plain)|wire-(?:pos|neg|mid))\)/g, function (m) { return EXPORT_VARS[m]; });
-  }
-
-  function postVarCss(colors) {
-    return Object.keys(colors)
-      .map(function (k) { return '--post-' + k + ':' + colors[k]; }).join(';');
-  }
-
   function svgMarkup() {
-    var bundle = getRouteBundle();
-    var an = getAnalysis();
-
-    var LABEL_H = 36, PAD = 40;
-    var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    function grow(x, y) {
-      if (x < minX) minX = x;
-      if (y < minY) minY = y;
-      if (x > maxX) maxX = x;
-      if (y > maxY) maxY = y;
-    }
-    state.components.forEach(function (c) {
-      var b = Parts.bbox(c, state.view);
-      grow(b.x, b.y);
-      grow(b.x + b.w, b.y + b.h + LABEL_H);
+    // 从画布复制绘图层，删除交互元素。导出与在线预览共用同一套标号和接线柱。
+    var drawing = $('#stage > g').cloneNode(true);
+    drawing.querySelectorAll('.layer-hits,.hit,.pin,.preview,.wire-sel-overlay').forEach(n => n.remove());
+    drawing.querySelectorAll('.wire').forEach(n => {
+      n.removeAttribute('style');
+      n.setAttribute('fill','none');
+      n.setAttribute('stroke',Layout.WIRE_HEX);
+      n.setAttribute('stroke-width','2.4');
+      n.setAttribute('stroke-linecap','round');
     });
-    bundle.segments.forEach(function (s) {
-      grow(s.x1, s.y1); grow(s.x2, s.y2);
-      grow(Math.min(s.x1, s.x2) - 8, Math.min(s.y1, s.y2) - 8);
-      grow(Math.max(s.x1, s.x2) + 8, Math.max(s.y1, s.y2) + 8);
+    drawing.querySelectorAll('.junction-dot').forEach(n => {
+      n.removeAttribute('style');
+      n.setAttribute('fill',Layout.WIRE_HEX);
     });
-    if (!isFinite(minX)) { minX = 0; minY = 0; maxX = 600; maxY = 400; }
-
-    var w = Math.max(600, maxX - minX + PAD * 2);
-    var h = Math.max(400, maxY - minY + PAD * 2);
-
-    var inner = [];
-    inner.push('<rect x="' + minX + '" y="' + minY + '" width="' + (maxX - minX) + '" height="' + (maxY - minY) + '" fill="#ffffff"/>');
-    inner.push('<g fill="none" stroke="' + Layout.WIRE_HEX + '" stroke-width="2.4" stroke-linecap="round"' +
-      ' stroke-linejoin="round">' +
-      bundle.segments.map(function (s) { return '<path d="' + s.d + '"/>'; }).join('') + '</g>');
-    inner.push('<g fill="' + Layout.WIRE_HEX + '">' +
-      bundle.junctions.map(function (p) { return '<circle cx="' + p.x + '" cy="' + p.y + '" r="4"/>'; }).join('') + '</g>');
-
-    state.components.forEach(function (c) {
-      var def = Parts.get(c.part);
-      var posts = state.view === 'pictorial' ? Layout.postColors(an, c) : null;
-      var rawArt = state.view === 'schematic' ? def.schematic(c.props) : def.pictorial(c.props);
-      if (c.rot) {
-        var holder = document.createElementNS(NS, 'g');
-        holder.innerHTML = rawArt;
-        applyUprightTags(holder, c.rot);
-        rawArt = holder.innerHTML;
-      }
-      var art = resolveVars(rawArt, posts);
-      var wrapped = state.view === 'schematic'
-        ? '<g fill="none" stroke="#1c1f24" stroke-width="2.4" stroke-linecap="round"' +
-          ' stroke-linejoin="round">' + art + '</g>'
-        : art;
-      inner.push('<g transform="translate(' + c.x + ',' + c.y + ')' +
-        (c.rot ? ' rotate(' + c.rot + ')' : '') + '">' + wrapped + '</g>');
+    drawing.querySelectorAll('.comp-label').forEach(n => {
+      n.setAttribute('fill','#20242b');
+      n.setAttribute('font-family','Arial,sans-serif');
+      n.setAttribute('font-size','18');
     });
-    return '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h +
-      '" viewBox="0 0 ' + w + ' ' + h + '">' +
-      '<g transform="translate(' + (PAD - minX) + ',' + (PAD - minY) + ')">' +
-      inner.join('') + '</g></svg>';
+    var {minX,minY,w,h} = bounds();
+    drawing.setAttribute('transform','translate(' + (32-minX) + ' ' + (32-minY) + ')');
+    return '<svg xmlns="http://www.w3.org/2000/svg" width="'+Math.ceil(w+64)+'" height="'+Math.ceil(h+64)+'">' +
+      (state.view === 'pictorial' ? window.CircuitArt.defs : '') +
+      '<rect width="100%" height="100%" fill="white"/>' +
+      drawing.outerHTML.replaceAll('var(--wire)','#1c1f24') + '</svg>';
   }
 
   function exportSVG() {
@@ -894,22 +1083,22 @@
     var img = new Image();
     img.onload = function () {
       var c = document.createElement('canvas');
-      var m = 4;
+      var m = Math.min(4, 8192 / Math.max(img.width,img.height), Math.sqrt(32000000 / (img.width*img.height)));
       c.width = img.width * m; c.height = img.height * m;
       var ctx = c.getContext('2d');
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(0, 0, c.width, c.height);
       ctx.drawImage(img, 0, 0, c.width, c.height);
-      c.toBlob(function (b) { download(b, '电路图.png'); }, 'image/png');
-      URL.revokeObjectURL(url);
+      c.toBlob(b => b ? download(b, '电路图.png') : setHint('图片过大，请改用 SVG 导出。'), 'image/png');
     };
+    img.onerror = () => setHint('图片生成失败，请改用 SVG 导出。');
     img.src = url;
   }
 
   function exportJSON() {
     saveCurrentPositions();
     var data = JSON.stringify({
-      version: 2,
+      version: 3,
       view: state.view,
       components: state.components,
       wires: state.wires,
@@ -923,44 +1112,12 @@
     var r = new FileReader();
     r.onload = function () {
       try {
-        var d = JSON.parse(r.result);
-        if (!Array.isArray(d.components) || !Array.isArray(d.wires)) throw new Error('bad');
-        var comps = d.components.filter(function (c) { return c && typeof c.id === 'string' && Parts.get(c.part); });
-        var ids = {};
-        var maxN = 1;
-        comps.forEach(function (c) {
-          ids[c.id] = true;
-          var m = String(c.id).match(/(\d+)$/);
-          if (m) maxN = Math.max(maxN, +m[1] + 1);
-          c.x = isFinite(c.x) ? c.x : 0; c.y = isFinite(c.y) ? c.y : 0;
-          c.rot = isFinite(c.rot) ? c.rot : 0; c.props = c.props || {};
-        });
-        var wires = d.wires.filter(function (w) {
-          if (w && w.id) {
-            var mw = String(w.id).match(/(\d+)$/);
-            if (mw) maxN = Math.max(maxN, +mw[1] + 1);
-          }
-          return w && w.a && w.b && ids[w.a.c] && ids[w.b.c];
-        });
-        state.components = comps;
-        state.wires = wires;
-        state.seq = maxN + 1;
-        state.view = d.view === 'schematic' || d.view === 'pictorial' ? d.view : state.view;
-        if (d.version >= 2 && d.viewPos && d.laidOut) {
-          state.viewPos = { pictorial: d.viewPos.pictorial || {}, schematic: d.viewPos.schematic || {} };
-          state.laidOut = { pictorial: !!d.laidOut.pictorial, schematic: !!d.laidOut.schematic };
-        } else {
-          state.viewPos = { pictorial: {}, schematic: {} };
-          state.laidOut = { pictorial: false, schematic: false };
-        }
-        viewBuses = { pictorial: null, schematic: null };
-        ui.sel = null; ui.selWire = null;
-        invalidate();
-        ensureViewLayout(state.view, !state.laidOut[state.view]);
+        readCircuit(JSON.parse(r.result));
+        resetInteraction();
         commit('import');
         renderViewBtns();
         renderInspector();
-        setTimeout(fitView, 0);
+        fitView();
         setHint('已导入。');
       } catch (e) {
         setHint('这个 JSON 读不了，请选择本工具导出的文件。');
@@ -979,6 +1136,7 @@
 
   function copyShareLink() {
     var link = location.origin + location.pathname + '?d=' + encodeState();
+    if (!navigator.clipboard) { prompt('复制分享链接', link); return; }
     navigator.clipboard.writeText(link).then(function () {
       setHint('分享链接已复制到剪贴板。');
     }, function () {
@@ -989,29 +1147,21 @@
   function setHint(msg) {
     var h = $('#hint');
     h.textContent = msg || '';
-    h.style.display = msg ? 'block' : 'none';
+    clearTimeout(setHint.timer);
+    if (msg && !ui.pendingPin) setHint.timer = setTimeout(() => setHint(''),3800);
   }
 
   /* =====================================================
    * 侧栏
    * ===================================================== */
   function renderPalette() {
-    var groups = [
-      ['source', '电源'],
-      ['load', '用电器'],
-      ['control', '控制与保护'],
-      ['resistor', '电阻'],
-      ['meter', '电表']
-    ];
-    $('#palette').innerHTML = groups.map(function (g) {
-      var ids = Parts.byCategory(g[0]);
-      if (!ids.length) return '';
-      return '<div class="pgroup"><div class="ptitle">' + g[1] + '</div>' +
-        ids.map(function (id) {
-          var d = Parts.get(id);
-          return '<button class="pbtn" data-part="' + id + '" title="' + d.name + '">' +
-            '<span class="pico">' + d.icon + '</span><span>' + d.short + '</span></button>';
-        }).join('') + '</div>';
+    var physical = state.view === 'pictorial';
+    $('#palette').innerHTML = ['battery','switch','bulb','resistor','ammeter','voltmeter','rheostat','motor','led','fuse'].map(id => {
+      var d = Parts.get(id);
+      var b = Parts.bbox({part:id,x:0,y:0},state.view);
+      var raw = physical ? d.pictorial({}) : '<g stroke="var(--wire)" fill="none" stroke-width="2.4">'+d.schematic({})+'</g>';
+      return '<button class="pbtn" data-part="'+id+'" title="'+d.name+'"><svg aria-hidden="true" viewBox="'+
+        [b.x-4,b.y-4,b.w+8,b.h+8].join(' ')+'">'+raw+'</svg>'+d.name+'</button>';
     }).join('');
   }
 
@@ -1028,23 +1178,46 @@
       box.innerHTML = w
         ? '<div class="ins-title">导线</div><div class="muted">' +
             esc(pinLabel(w.a)) + ' ↔ ' + esc(pinLabel(w.b)) + '</div>' + extra +
+            '<div class="row"><button data-end="a"></button><button data-end="b"></button></div>' +
             '<button class="danger" id="p-del">删除该导线</button>'
-        : '<div class="muted">选中一个元件可改属性</div>';
-      if (w) $('#p-del').onclick = deleteSelected;
+        : '<div class="muted">选择元件或导线查看属性</div>';
+      if (w) {
+        $('#p-del').onclick = deleteSelected;
+        box.querySelectorAll('[data-end]').forEach(btn => {
+          btn.textContent = '改接 ' + labelFor(byId(w[btn.dataset.end].c)) + ' 端';
+          btn.onclick = () => {
+            var fixed = w[btn.dataset.end === 'a' ? 'b' : 'a'];
+            resetInteraction();
+            ui.rewire = w;
+            ui.pendingPin = {...fixed,option:Parts.pinFor(byId(fixed.c),fixed.p,state.view).option || ''};
+            $('#details').classList.remove('open');
+            render(); renderInspector();
+            setHint('保留 ' + pinLabel(fixed) + '，点选新接线柱，按 Esc 取消');
+          };
+        });
+      }
       return;
     }
 
     var c = ui.sel && byId(ui.sel);
-    if (!c) { box.innerHTML = '<div class="muted">选中一个元件可改属性</div>'; return; }
+    if (!c) { box.innerHTML = '<div class="muted">选择元件或导线查看属性</div>'; return; }
     var def = Parts.get(c.part);
-    var html = '<div class="ins-title">' + def.name + '</div>';
+    var html = '<div class="ins-title">' + labelFor(c) + ' · ' + def.name + '</div>';
     if (def.category === 'control' && c.part === 'switch') {
       html += '<label class="row"><input type="checkbox" id="p-closed"' +
         (c.props.closed ? ' checked' : '') + '> 开关闭合</label>';
     }
     if (c.part === 'rheostat') {
       html += '<label class="row">滑片位置 <input type="range" id="p-pct" min="0" max="100" value="' +
-        Math.round((c.props.pct == null ? 0.5 : c.props.pct) * 100) + '"></label>';
+        Math.round((c.props.pct ?? .5) * 100) + '"><output id="pct-value">'+Math.round((c.props.pct ?? .5)*100)+'%</output></label>';
+      html += '<div class="muted">一上一下接线，可直接拖动滑片。</div>';
+      for (var [key,name,first,second] of [['upperLeft','上端','右','左'],['lowerRight','下端','左','右']]) {
+        html += '<label class="row">'+name+'<select data-option="'+key+'"><option>'+first+'</option><option'+(c.props[key]?' selected':'')+'>'+second+'</option></select></label>';
+      }
+    }
+    if (def.category === 'meter') {
+      var amp = c.part === 'ammeter';
+      html += '<label class="row">量程<select data-option="low"><option>'+(amp?'3 A':'15 V')+'</option><option'+(c.props.low?' selected':'')+'>'+(amp?'0.6 A':'3 V')+'</option></select></label><div class="muted">指针仅示意零位，不模拟读数。</div>';
     }
     // 拖旋转按钮能摆出任意角度，这里就得把当前角度补进选项 ——
     // 不然选了 225° 的元件，下拉框一个都不选中，会显示成第一项的 0°
@@ -1060,14 +1233,23 @@
     html += '<button class="danger" id="p-del">删除该元件</button>';
     box.innerHTML = html;
 
+    box.querySelectorAll('[data-option]').forEach(select => {
+      select.onchange = () => {
+        c.props[select.dataset.option] = select.selectedIndex === 1;
+        commit('post');
+      };
+    });
     var closed = $('#p-closed');
     if (closed) closed.onchange = function () {
       c.props.closed = closed.checked; invalidate(); commit('prop');
     };
     var pct = $('#p-pct');
     if (pct) pct.oninput = function () {
-      c.props.pct = pct.value / 100; invalidate(); render();
+      c.props.pct = pct.value / 100;
+      $('#pct-value').textContent = pct.value+'%';
+      render();
     };
+    if (pct) pct.onchange = () => commit('slider');
     $('#p-rot').onchange = function (e) {
       c.rot = +e.target.value;
       state.viewPos[state.view][c.id] = { x: c.x, y: c.y, rot: c.rot };
@@ -1078,7 +1260,9 @@
   }
 
   function renderViewBtns() {
+    renderPalette();
     $$('.viewbtn').forEach(function (b) {
+      b.setAttribute('aria-pressed', String(b.dataset.view === state.view));
       b.classList.toggle('on', b.getAttribute('data-view') === state.view);
     });
   }
@@ -1088,24 +1272,29 @@
    * 启动
    * ===================================================== */
   function init() {
-    $('#stage').addEventListener('click', function (e) { e.stopPropagation(); });
-
-    renderPalette();
+    $('#materials').innerHTML = window.CircuitArt.defs;
     bindCanvas();
-    renderViewBtns();
-
-    $('#palette').addEventListener('click', function (e) {
-      var b = e.target.closest('.pbtn');
-      if (b) addPart(b.getAttribute('data-part'));
+    bindPalette();
+    $('#details-toggle').onclick = () => $('#details').classList.toggle('open');
+    $('#issues').onclick = function(e) {
+      var c = byId(e.target.dataset.comp);
+      if (!c) return;
+      resetInteraction();
+      select(c.id);
+      $('#details').classList.remove('open');
+      ui.tx = $('#canvas').clientWidth/2 - c.x*ui.scale;
+      ui.ty = $('#canvas').clientHeight/2 - c.y*ui.scale;
+      transformStage();
+    };
+    document.addEventListener('click', e => {
+      if (!e.target.closest('summary')) $('#export-menu').open = false;
     });
-
     $$('.viewbtn').forEach(function (b) {
       b.addEventListener('click', function () {
-        switchToView(b.getAttribute('data-view'), 'view');
+        switchToView(b.getAttribute('data-view'));
       });
     });
 
-    $('#btn-convert').onclick = convert;
     $('#btn-tidy').onclick = tidy;
     $('#btn-undo').onclick = undo;
     $('#btn-redo').onclick = redo;
@@ -1121,7 +1310,11 @@
       e.target.value = '';
     };
     $('#btn-fit').onclick = fitView;
-    $('#btn-reset-view').onclick = function () { ui.scale = 1; ui.tx = 0; ui.ty = 0; render(); };
+    $('#btn-reset-view').onclick = () => zoomAt(1);
+    $('#zoom-in').onclick = () => zoomAt(ui.scale*1.2);
+    $('#zoom-out').onclick = () => zoomAt(ui.scale/1.2);
+    $('#float-action').onclick = () => $('#p-closed').click();
+    $('#float-rot').onclick = e => { if (e.detail === 0) rotate90(); };
 
     // 悬浮工具条：必须拦掉冒泡，否则这一下会同时被画布当成「空白处按下」而起平移
     $('#float-del').addEventListener('pointerdown', function (e) { e.stopPropagation(); });
@@ -1129,65 +1322,44 @@
     $('#float-rot').addEventListener('pointerdown', startRotateDrag);
 
     document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') { $('#export-menu').open = false; $('#details').classList.remove('open'); cancelEdit(); return; }
+      if (ui.drag) return;
       var tag = (e.target.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'select' || tag === 'textarea') return;
       var meta = e.metaKey || e.ctrlKey;
       if (meta && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
       else if (meta && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); }
       else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSelected(); }
-      else if (e.key === 'Escape') { ui.pendingPin = null; ui.sel = null; ui.selWire = null; ui.selWireAt = null; ui.selWireGroup = null; render(); renderInspector(); }
+      else if (!meta && e.key.toLowerCase() === 'r') rotate90();
     });
 
-    window.addEventListener('resize', render);
+    window.addEventListener('resize', () => { render(); fitView(); });
 
     // 主题切换 → 重绘（符号走 CSS 变量，通常无需重排）
     document.documentElement.addEventListener('themechange', function () { render(); });
 
     prev = snapshot();
-    var loadedAny = false;
-    var fromUrl = location.search.match(/[?&]d=([^&]+)/);
-    if (fromUrl) {
-      var d = decodeState(decodeURIComponent(fromUrl[1]));
-      if (d && Array.isArray(d.components) && Array.isArray(d.wires)) {
-        state.components = d.components.filter(function (c) { return c && Parts.get(c.part); });
-        state.wires = d.wires;
-        state.seq = d.seq;
-        if (d.viewPos && d.laidOut) {
-          state.view = validView(d.view);
-          state.viewPos = { pictorial: d.viewPos.pictorial || {}, schematic: d.viewPos.schematic || {} };
-          state.laidOut = { pictorial: !!d.laidOut.pictorial, schematic: !!d.laidOut.schematic };
-        } else {
-          state.view = d.view || 'schematic';
-          state.viewPos = { pictorial: {}, schematic: {} };
-          state.laidOut = { pictorial: false, schematic: false };
-        }
-        invalidate();
-        loadedAny = true;
+    var shared = new URLSearchParams(location.search).get('d');
+    if (shared) {
+      try {
+        readCircuit(decodeState(shared));
         setHint('已从分享链接载入。');
-      }
+      } catch (e) { shared = null; }
     }
-    if (!loadedAny) {
-      if (load()) {
-        ensureViewLayout(state.view, !state.laidOut[state.view]);
-      } else {
-        loadDemo();
-      }
-    } else {
-      ensureViewLayout(state.view, !state.laidOut[state.view]);
+    if (!shared && !load()) {
+      loadDemo();
+      history.length = 0;
     }
     prev = snapshot();
     renderViewBtns();
     render();
     renderInspector();
-    setTimeout(fitView, 0);
+    fitView();
   }
 
-  function fitView() {
-    if (!state.components.length) return;
+  function bounds() {
     var bundle = getRouteBundle();
-    var box = $('#canvas');
-    if (!box.clientWidth || !box.clientHeight) return;
-    var LABEL_H = 36;
+    var LABEL_H = state.view === 'pictorial' ? 24 : 0;
     var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     state.components.forEach(function (c) {
       var b = Parts.bbox(c, state.view);
@@ -1198,13 +1370,19 @@
       minX = Math.min(minX, s.x1, s.x2); maxX = Math.max(maxX, s.x1, s.x2);
       minY = Math.min(minY, s.y1, s.y2); maxY = Math.max(maxY, s.y1, s.y2);
     });
-    var w = maxX - minX, h = maxY - minY;
-    if (w <= 0 || h <= 0) return;
-    var pad = 64;
-    ui.scale = Math.max(0.2, Math.min(2, Math.min((box.clientWidth - pad) / w, (box.clientHeight - pad) / h)));
-    ui.tx = (box.clientWidth - w * ui.scale) / 2 - minX * ui.scale;
-    ui.ty = (box.clientHeight - h * ui.scale) / 2 - minY * ui.scale;
-    render();
+    return {minX,minY,w:maxX-minX,h:maxY-minY};
+  }
+
+  function fitView() {
+    var box = $('#canvas');
+    if (!state.components.length || !box.clientWidth || !box.clientHeight) return;
+    var {minX,minY,w,h} = bounds();
+    var pad = Math.min(100, box.clientWidth * .11);
+    var height = Math.max(80,box.clientHeight-50);
+    ui.scale = Math.max(.05,Math.min(2.1,(box.clientWidth-pad)/w,(height-pad*.65)/h));
+    ui.tx = (box.clientWidth - w*ui.scale)/2 - minX*ui.scale;
+    ui.ty = (height - h*ui.scale)/2 - minY*ui.scale + 8;
+    transformStage();
   }
 
   if (document.readyState === 'loading') {

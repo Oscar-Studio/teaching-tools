@@ -17,7 +17,7 @@
 
   var CFG = {
     schematic: { slotW: 124, stageGap: 64, rowGap: 132, junc: 42, clear: 14, railInset: 56, fillet: 3 },
-    pictorial: { slotW: 224, stageGap: 92, rowGap: 220, junc: 72, clear: 20, railInset: 84, fillet: 18 }
+    pictorial: { slotW: 240, stageGap: 52, rowGap: 236, junc: 40, clear: 20, railInset: 84, fillet: 18 }
   };
 
   function measureBlock(b, cfg) {
@@ -153,8 +153,21 @@
       battCy = yTop + loopH / 2;
       positions[an.source.id] = { x: Math.round(xLeft), y: Math.round(battCy), rot: 90 };
       placeInSpan(root, x0, x1, yTop, cfg, ctx);
-      buses = buses.concat(addOuterBuses(state, an, positions, cfg, xLeft, xRight, yTop, yBottom, battCy, view === 'schematic'));
-    } else if (an && an.source) {
+      if (view === 'pictorial') {
+        // 实物的正极在右，主链从右向左。各器材保持正立，同排接线柱对齐。
+        Object.keys(positions).forEach(function (id) {
+          var p = positions[id], inst = byId[id];
+          p.x = x0 + x1 - p.x;
+          p.y -= Parts.pinFor(inst, 'a', view).y;
+          p.rot = 0;
+        });
+        yBottom = yTop + (rm.rows - 1) * cfg.rowGap + 178;
+        positions[an.source.id] = { x: Math.round((x0 + x1) / 2), y: yBottom, rot: 0 };
+        buses = [];
+      } else {
+        buses = buses.concat(addOuterBuses(state, an, positions, cfg, xLeft, xRight, yTop, yBottom, battCy, true));
+      }
+    } else if (an && an.source && view === 'schematic') {
       // 回路未闭合但有主电源：电源仍放在左侧基准位，其余元件整齐排开
       positions[an.source.id] = { x: Math.round(xLeft), y: Math.round(yTop + 110), rot: 90 };
       yBottom = yTop + 250;
@@ -209,11 +222,11 @@
       ordered = ordered.concat(cluster);
     }
 
-    var cols = 4;
-    var pitchX = view === 'schematic' ? 196 : 248;
+    var cols = Math.min(4, Math.ceil(Math.sqrt(ordered.length)));
+    var pitchX = view === 'schematic' ? 196 : 300;
     var pitchY = view === 'schematic' ? 138 : 210;
     var startX = root && an && an.source ? xLeft + 30 : xLeft + 40;
-    var startY = root ? yBottom + 150 : yBottom + 70;
+    var startY = root ? yBottom + 196 : yBottom + 70;
     ordered.forEach(function (id, i) {
       var row = Math.floor(i / cols), col = i % cols;
       positions[id] = {
@@ -254,8 +267,8 @@
   }
 
   function stub(inst, pinId, clear, view) {
-    var p = Parts.pinPos(inst, pinId);
-    var d = Parts.pinDir(inst, pinId);
+    var p = Parts.pinPos(inst, pinId, view);
+    var d = Parts.pinDir(inst, pinId, view);
     var cl = clear == null ? CLEAR : clear;
     var b = Parts.bbox(inst, view);
     var t = 0;
@@ -654,8 +667,8 @@
     return junctions;
   }
 
-  function clearStub(inst, pinId, s, obs) {
-    var d = Parts.pinDir(inst, pinId);
+  function clearStub(inst, pinId, s, obs, view) {
+    var d = Parts.pinDir(inst, pinId, view);
     for (var step = 0; step < 20; step++) {
       var hit = false;
       for (var k = 0; k < obs.length; k++) {
@@ -693,9 +706,9 @@
     state.wires.forEach(function (w, order) {
       var ca = byId[w.a.c], cb = byId[w.b.c];
       if (!ca || !cb) return;
-      var pa = Parts.pinPos(ca, w.a.p), pb = Parts.pinPos(cb, w.b.p);
-      var sa = clearStub(ca, w.a.p, stub(ca, w.a.p, cfg.clear, view), obs);
-      var sb = clearStub(cb, w.b.p, stub(cb, w.b.p, cfg.clear, view), obs);
+      var pa = Parts.pinPos(ca, w.a.p, view), pb = Parts.pinPos(cb, w.b.p, view);
+      var sa = clearStub(ca, w.a.p, stub(ca, w.a.p, cfg.clear, view), obs, view);
+      var sb = clearStub(cb, w.b.p, stub(cb, w.b.p, cfg.clear, view), obs, view);
       var net = netInfo.netOf[Net.pinKey(w.a.c, w.a.p)];
       var netId = net ? net.id : ('unknown:' + w.id);
       xs.push(sa.x, sb.x); ys.push(sa.y, sb.y);
@@ -774,18 +787,6 @@
     return WIRE_COLOR;
   }
 
-  /** 接线柱：电池/电表固定 +红 −灰蓝，其余中性金属色（导线统一红色） */
-  function postColors(an, comp) {
-    var def = Parts.get(comp.part);
-    var out = {};
-    def.pins.forEach(function (p, i) {
-      out[p.id] = def.fixedPosts
-        ? (i === 0 ? 'var(--post-pos)' : 'var(--post-neg)')
-        : 'var(--post-plain)';
-    });
-    return out;
-  }
-
   global.CircuitLayout = {
     WIRE_COLOR: WIRE_COLOR,
     WIRE_HEX: WIRE_HEX,
@@ -799,7 +800,6 @@
     segHits: segHits,
     segOverlapLen: overlapLen,
     wireColor: wireColor,
-    postColors: postColors,
     resetCache: function () {},
     ROW_GAP: CFG.schematic.rowGap
   };

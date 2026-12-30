@@ -5,7 +5,7 @@ const vm = require('vm');
 
 const DIR = path.join(__dirname, 'legacy-tools', '电路画板');
 
-const SRC = ['parts.js', 'netlist.js', 'layout.js', 'app.js'];
+const SRC = ['pictorial.js', 'parts.js', 'netlist.js', 'layout.js', 'app.js'];
 for (const f of SRC) {
   try {
     new vm.Script(fs.readFileSync(path.join(DIR, f), 'utf8'), { filename: f });
@@ -18,7 +18,7 @@ for (const f of SRC) {
 const sandbox = { window: {}, console };
 sandbox.window.window = sandbox.window;
 vm.createContext(sandbox);
-for (const f of ['parts.js', 'netlist.js', 'layout.js']) {
+for (const f of ['pictorial.js', 'parts.js', 'netlist.js', 'layout.js']) {
   vm.runInContext(fs.readFileSync(path.join(DIR, f), 'utf8'), sandbox, { filename: f });
 }
 const { CircuitParts: Parts, CircuitNet: Net, CircuitLayout: Layout } = sandbox.window;
@@ -100,7 +100,7 @@ function checkRouting(tag, state, an, view, opts = {}) {
   st.components.forEach(c => {
     Parts.get(c.part).pins.forEach(pin => pinList.push({
       key: Net.pinKey(c.id, pin.id), netId: an.netInfo.netOf[Net.pinKey(c.id, pin.id)].id,
-      p: Parts.pinPos(c, pin.id)
+      p: Parts.pinPos(c, pin.id, view)
     }));
   });
 
@@ -108,7 +108,7 @@ function checkRouting(tag, state, an, view, opts = {}) {
     const r = routed.byWire[w.id];
     if (!r) { badEnds.push(w.id + ' 缺路由'); return; }
     const pts = r.pts, first = pts[0], last = pts[pts.length - 1];
-    const pa = Parts.pinPos(byId[w.a.c], w.a.p), pb = Parts.pinPos(byId[w.b.c], w.b.p);
+    const pa = Parts.pinPos(byId[w.a.c], w.a.p, view), pb = Parts.pinPos(byId[w.b.c], w.b.p, view);
     if (Math.abs(first.x - pa.x) > 0.5 || Math.abs(first.y - pa.y) > 0.5) badEnds.push(w.id + ' 起点');
     if (Math.abs(last.x - pb.x) > 0.5 || Math.abs(last.y - pb.y) > 0.5) badEnds.push(w.id + ' 终点');
 
@@ -303,9 +303,13 @@ check('悬空接线柱 → 警告', top(mk({
 check('元件两脚同节点 → 短路报错', top(mk({
   c1: 'battery', c2: 'bulb', c3: 'resistor', wires: [['c1', 'a', 'c2', 'a'], ['c2', 'a', 'c2', 'b'], ['c2', 'b', 'c1', 'b']]
 })).issues.some(i => i.msg.includes('短路')));
-check('电压表并在电源两端 → 报错', top(mk({
+check('电压表可测电源电压', !top(mk({
   c1: 'battery', c2: 'voltmeter', wires: [['c1', 'a', 'c2', 'a'], ['c2', 'b', 'c1', 'b']]
-})).issues.some(i => i.msg.includes('短路')));
+})).issues.some(i => i.level === 'error'));
+check('电压表可跨两个串联负载', !top(mk({
+  e:'battery', s:'switch', l:'bulb', r:'resistor', v:'voltmeter',
+  wires:[['e','a','s','a'],['s','b','l','a'],['l','b','r','a'],['r','b','e','b'],['v','a','l','a'],['v','b','r','b']]
+})).issues.length);
 
 /* =====================================================
  * 用例 5：统一红线与接线柱配色
@@ -317,12 +321,19 @@ check('任意节点 wireColor 均返回统一红色', ['--wire-red'].every(v =>
   anDaisyNets().every(n => Layout.wireColor(n, null, null) === 'var(' + v + ')')
 ));
 function anDaisyNets() { return Net.computeNets(daisy).nets; }
-check('电池/电表固定极性柱色与普通柱色明确', (() => {
-  const pb = Layout.postColors(an1, c1.components[0]);
-  const ps = Layout.postColors(an1, c1.components[1]);
-  return pb.a === 'var(--post-pos)' && pb.b === 'var(--post-neg)' &&
-         ps.a === 'var(--post-plain)' && ps.b === 'var(--post-plain)';
+check('电源、电表及 LED 的正端在右、负端在左，正端为红色', ['battery','voltmeter','ammeter','led'].every(part => {
+  const pos = Parts.pinFor({part}, 'a', 'pictorial'), neg = Parts.pinFor({part}, 'b', 'pictorial');
+  return pos.x > neg.x && pos.red && !neg.red;
+}));
+check('变阻器可选一上一下，电表可换量程，电路图端点保持固定', (() => {
+  const rheo = {part:'rheostat', props:{upperLeft:true,lowerRight:true}};
+  const meter = {part:'ammeter', props:{low:true}};
+  return Parts.pinFor(rheo,'a','pictorial').x < 0 && Parts.pinFor(rheo,'b','pictorial').x > 0 &&
+    Parts.pinFor(meter,'a','pictorial').x === 0 && Parts.pinFor(meter,'a','schematic').x === -32;
 })());
+const alt = mk({e:'battery', a:'ammeter', r:'rheostat', props:{a:{low:true},r:{upperLeft:true,lowerRight:true}},
+  wires:[['e','a','a','a'],['a','b','r','a'],['r','b','e','b']]});
+checkRouting('[小量程与变阻器换接]',alt,top(alt),'pictorial');
 
 /* =====================================================
  * 用例 6：元件库与旋转外接盒
@@ -335,7 +346,7 @@ for (const id of Parts.ids) {
   if (!d.pins || d.pins.length < 2) badDraw.push(id + ':引脚不足');
   for (const view of ['schematic', 'pictorial']) {
     let s;
-    try { s = d[view](d.id === 'switch' ? { closed: true } : {}); }
+    try { s = d[view](id === 'switch' ? { closed: true } : {}); }
     catch (e) { badDraw.push(id + '.' + view + ':' + e.message); continue; }
     if (!s || s.indexOf('NaN') >= 0 || s.indexOf('undefined') >= 0) badDraw.push(id + '.' + view + ':异常值');
   }
@@ -350,7 +361,7 @@ check('45° 旋转外接盒按真实对角线放大且 pinDir 轴向', (() => {
   const b0 = Parts.bbox({ part: 'bulb', x: 0, y: 0, rot: 0 });
   const b45 = Parts.bbox({ part: 'bulb', x: 0, y: 0, rot: 45 });
   const d = Parts.pinDir({ part: 'bulb', x: 0, y: 0, rot: 45 }, 'a');
-  return b45.w > b0.w * 1.2 && b45.h > b0.h * 1.2 && (Math.abs(d.x) + Math.abs(d.y) === 1);
+  return Math.abs(b45.w - (b0.w + b0.h) / Math.SQRT2) < 0.001 && Math.abs(b45.h - b45.w) < 0.001 && (Math.abs(d.x) + Math.abs(d.y) === 1);
 })());
 
 /* =====================================================

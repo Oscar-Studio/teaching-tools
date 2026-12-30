@@ -345,7 +345,7 @@
     result.issues = validate(state, netInfo);
 
     if (!src) {
-      result.issues.unshift({ level: 'warn', msg: '电路中没有电源（电池组），无法按电源回路自动排布，已为你整齐摆放。' });
+      result.issues.unshift({ level: 'warn', msg: '还没有电源，请添加电池组。' });
       return result;
     }
 
@@ -372,7 +372,7 @@
     result.ok = closed;
 
     if (!closed) {
-      result.issues.push({ level: 'warn', msg: '从电池正极到负极的回路尚未闭合，可先转换预览，补齐导线后再自动排布。' });
+      result.issues.push({ level: 'warn', msg: '电池两端还没有形成完整回路。' });
     }
 
     // 主电源之外的元件全部作为普通两端元件参与归约（含额外电池）
@@ -418,65 +418,38 @@
 
   function validate(state, netInfo) {
     var issues = [];
-    var defs = {};
-    state.components.forEach(function (c) { defs[c.id] = c; });
-
-    netInfo.nets.forEach(function (n) {
-      if (n.terminals === 1) {
-        var k = n.members[0].split(':');
-        var c = defs[k[0]];
-        var label = c ? Parts.get(c.part).name : '?';
-        issues.push({ level: 'warn', msg: '「' + label + '」有一个接线柱悬空，没接入电路。' });
-      }
-    });
-
-    state.components.forEach(function (c) {
-      var def = Parts.get(c.part);
-      if (!def.twoTerminal) return;
-      var a = netOfPin(state, netInfo, c.id, def.pins[0].id);
-      var b = netOfPin(state, netInfo, c.id, def.pins[1].id);
-      if (a && b && a.id === b.id) {
-        issues.push({ level: 'error', msg: '「' + def.name + '」的两个接线柱接到了同一个节点上（短路）。' });
-      }
-    });
-
-    state.components.forEach(function (c) {
-      var def = Parts.get(c.part);
-      var e = compEndpoints(state, netInfo, c);
-      if (!e) return;
-
-      var parallels = 0;
-      state.components.forEach(function (o) {
-        if (o.id === c.id) return;
-        var oe = compEndpoints(state, netInfo, o);
-        if (!oe) return;
-        if ((oe[0] === e[0] && oe[1] === e[1]) || (oe[0] === e[1] && oe[1] === e[0])) parallels++;
-      });
-
-      if (def.series && parallels > 0) {
-        issues.push({ level: 'error', msg: '电流表必须串联使用，现在它和其它元件并联了。' });
-      }
-      if (def.parallel && parallels === 0) {
-        issues.push({ level: 'error', msg: '电压表必须并联使用（接在被测元件两端），现在是串联。' });
-      }
-      if (def.parallel) {
-        var src = findSource(state);
-        if (src) {
-          var se = compEndpoints(state, netInfo, src);
-          if (se && ((se[0] === e[0] && se[1] === e[1]) || (se[0] === e[1] && se[1] === e[0]))) {
-            issues.push({ level: 'error', msg: '电压表直接并在电池组两端会造成短路。' });
-          }
-        }
-      }
-    });
-
-    if (state.components.length < 2) {
-      issues.push({ level: 'warn', msg: '元件太少，还不是一个完整电路。' });
+    var branches = {}, sources = {};
+    function link(graph, a, b) {
+      (graph[a] ||= []).push(b);
+      (graph[b] ||= []).push(a);
     }
-
-    var seen = {}, out = [];
-    issues.forEach(function (i) { if (!seen[i.msg]) { seen[i.msg] = 1; out.push(i); } });
-    return out;
+    // 电压表可以跨多个串联元件，也可直接测电源电压。绕经电源和负载的
+    // 回路不能证明它并联在负载上，因此两类路径分开查。
+    state.components.forEach(function (c) {
+      var [a,b] = compEndpoints(state, netInfo, c);
+      if (c.part !== 'voltmeter') link(c.part === 'battery' ? sources : branches, a, b);
+    });
+    state.components.forEach(function (c) {
+      var def = Parts.get(c.part);
+      var [a,b] = compEndpoints(state, netInfo, c);
+      function issue(level, msg) { issues.push({ level, msg, comp: c.id }); }
+      if (a === b) {
+        issue('error', def.name + '的两端接到了同一节点（短路）。');
+        return;
+      }
+      var count = Number(netInfo.byId[a].isDangling) + Number(netInfo.byId[b].isDangling);
+      if (count) {
+        issue('warn', def.name + '有' + count + '个接线柱悬空。');
+        return;
+      }
+      if (def.series && ((sources[a] || []).includes(b) || branches[a].filter(n => n === b).length > 1)) {
+        issue('error', '电流表必须串联，请检查并联接线。');
+      }
+      if (def.parallel && !hasPath(branches, a, b) && !hasPath(sources, a, b)) {
+        issue('error', '电压表必须并联在被测元件或电源两端。');
+      }
+    });
+    return issues;
   }
 
   global.CircuitNet = {
