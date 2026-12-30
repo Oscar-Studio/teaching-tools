@@ -1,11 +1,11 @@
-/* 电路画板 —— 纯逻辑自测（parts + netlist + layout），在 Node 里跑 */
+/* 电路画板 —— 纯逻辑自测（parts + netlist + simulation + layout），在 Node 里跑 */
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
 const DIR = path.join(__dirname, 'legacy-tools', '电路画板');
 
-const SRC = ['pictorial.js', 'parts.js', 'netlist.js', 'layout.js', 'app.js'];
+const SRC = ['pictorial.js', 'parts.js', 'netlist.js', 'simulation.js', 'layout.js', 'app.js'];
 for (const f of SRC) {
   try {
     new vm.Script(fs.readFileSync(path.join(DIR, f), 'utf8'), { filename: f });
@@ -18,7 +18,7 @@ for (const f of SRC) {
 const sandbox = { window: {}, console };
 sandbox.window.window = sandbox.window;
 vm.createContext(sandbox);
-for (const f of ['pictorial.js', 'parts.js', 'netlist.js', 'layout.js']) {
+for (const f of ['pictorial.js', 'parts.js', 'netlist.js', 'simulation.js', 'layout.js']) {
   vm.runInContext(fs.readFileSync(path.join(DIR, f), 'utf8'), sandbox, { filename: f });
 }
 const { CircuitParts: Parts, CircuitNet: Net, CircuitLayout: Layout } = sandbox.window;
@@ -312,15 +312,13 @@ check('电压表可跨两个串联负载', !top(mk({
 })).issues.length);
 
 /* =====================================================
- * 用例 5：统一红线与接线柱配色
+ * 用例 5：双视图线色与接线柱
  * ===================================================== */
-console.log('\n[用例5] 统一红色导线');
-check('任意节点 wireColor 均返回统一红色', ['--wire-red'].every(v =>
-  Layout.wireColor(null) === 'var(' + v + ')' &&
-  an1.nets.every(n => Layout.wireColor(n, an1.S, an1.T) === 'var(' + v + ')') &&
-  anDaisyNets().every(n => Layout.wireColor(n, null, null) === 'var(' + v + ')')
-));
-function anDaisyNets() { return Net.computeNets(daisy).nets; }
+for (const [view,color] of [['schematic','#ffffff'],['pictorial','#e53935']]) {
+  const {routed} = laidOut(c1,an1,view);
+  check(view+' 导线颜色为 '+color, Layout.wireColor(view) === color &&
+    Object.values(routed.byWire).every(w => w.color === color));
+}
 check('电源、电表及 LED 的正端在右、负端在左，正端为红色', ['battery','voltmeter','ammeter','led'].every(part => {
   const pos = Parts.pinFor({part}, 'a', 'pictorial'), neg = Parts.pinFor({part}, 'b', 'pictorial');
   return pos.x > neg.x && pos.red && !neg.red;
@@ -427,6 +425,65 @@ const crossDemo = {
 };
 const rCross = Layout.routeAll(crossDemo, { view: 'schematic' });
 check('异网无法避免的交叉画半圆拱桥（A 曲线）而非直连点', rCross.segments.some(s => s.d.indexOf(' A') >= 0));
+
+console.log('\n[用例9] 直流仿真');
+const simulate = sandbox.window.CircuitSim.simulate;
+const near = (x,y) => Math.abs(x-y) < 1e-7;
+const demo = mk({
+  e:'battery', s:'switch', a:'ammeter', l:'bulb', v:'voltmeter', r:'rheostat',
+  wires:[['e','a','s','a'],['s','b','r','a'],['r','b','a','a'],['a','b','l','a'],
+    ['l','b','e','b'],['v','a','l','a'],['v','b','l','b']]
+});
+const [E,S,A,L,V,R] = demo.components;
+let dc = simulate(demo);
+check('断开时无电流，灯灭，开关两端有电压', !dc.powered && !dc.readings.l.light && near(dc.readings.s.v,3));
+S.props.closed = true;
+dc = simulate(demo);
+check('闭合，变阻器居中时为 0.15 A、1.5 V', dc.powered && near(dc.readings.a.i,.15) && near(dc.readings.v.v,1.5));
+check('电池输出功率等于负载功率', near(-dc.readings.e.i*3,dc.readings.l.i**2*10 + dc.readings.r.i**2*10));
+R.props.pct = 0;
+A.props.low = V.props.low = true;
+const full = simulate(demo).readings;
+check('电流表半量程、电压表满量程的指针角度正确', near(full.a.angle,11.25) && near(full.v.angle,45) && !full.v.warning);
+check('接左下时向左移变亮', full.l.light > dc.readings.l.light && near(full.a.i,.3));
+R.props.lowerRight = true;
+const dim = simulate(demo).readings;
+check('接右下时方向反转', near(dim.r.r,20) && near(dim.a.i,.1) && dim.l.light < dc.readings.l.light);
+R.props.upperLeft = true;
+check('两个上柱等效', near(simulate(demo).readings.r.r,20));
+E.props.volts = 12;
+check('超量程时保留数值并限位', simulate(demo).readings.v.warning === '超量程' && near(simulate(demo).readings.v.value,4) && near(simulate(demo).readings.v.angle,45));
+for (const w of demo.wires) for (const ref of [w.a,w.b]) if (['a','v'].includes(ref.c)) ref.p = ref.p === 'a' ? 'b' : 'a';
+dc = simulate(demo);
+check('电表反接指针反偏，保留符号', dc.readings.v.warning === '反接' && near(dc.readings.v.value,-4) && near(dc.readings.a.i,-.4) && dc.readings.a.angle < -22.5);
+const par = mk({e:'battery', a:'ammeter', l:'bulb', r:'resistor', s:'switch', v:'voltmeter',
+  props:{r:{ohms:5},s:{closed:true}},
+  wires:[['e','a','a','a'],['a','b','s','a'],['s','b','r','a'],['a','b','l','a'],['l','b','r','b'],
+    ['l','b','e','b'],['e','a','v','a'],['e','b','v','b']]});
+dc = simulate(par);
+check('并联干路电流为两支路之和', near(dc.readings.a.i,.9) && near(dc.readings.l.i,.3) && near(dc.readings.r.i,.6));
+par.components[4].props.closed = false;
+dc = simulate(par);
+check('只切断一条支路，其余支路不受影响', near(dc.readings.a.i,.3) && !dc.readings.r.i && near(dc.readings.v.v,3));
+const single = part => mk({e:'battery', x:part, wires:[['e','a','x','a'],['e','b','x','b']]});
+check('电压表直接测电源电压，不消耗电流', near(simulate(single('voltmeter')).readings.x.v,3) && !simulate(single('voltmeter')).readings.e.i);
+for (const part of ['ammeter','switch','rheostat']) {
+  const short = single(part);
+  short.components[1].props = {closed:true,pct:0};
+  dc = simulate(short);
+  check(part+' 短接电源时停止该支路读数', dc.issues.some(x => x.msg.includes('短路')) && dc.readings.x.invalid && !dc.powered);
+}
+const diode = single('led');
+check('LED 正向导通', near(simulate(diode).readings.x.i,.02));
+diode.wires.reverse();
+diode.wires[0].b.p = 'a'; diode.wires[1].b.p = 'b';
+check('LED 反向截止', !simulate(diode).readings.x.light);
+const separate = mk({e:'battery', l:'bulb', f:'battery', a:'ammeter', v:'voltmeter',
+  wires:[['e','a','l','a'],['e','b','l','b'],['f','a','a','a'],['f','b','a','b'],['v','a','e','a']]});
+dc = simulate(separate);
+check('短路和悬空电表不干扰独立电路', dc.readings.l.light > .99 && dc.readings.a.invalid && !dc.readings.v.value);
+const series = mk({e:'battery', f:'battery', r:'resistor', wires:[['e','a','f','b'],['f','a','r','a'],['e','b','r','b']]});
+check('电池串联叠加', near(simulate(series).readings.r.i,.6));
 
 console.log(`\n──────── 通过 ${pass} · 失败 ${fail} ────────`);
 process.exit(fail ? 1 : 0);

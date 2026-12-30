@@ -11,8 +11,9 @@
   var Parts = global.CircuitParts;
   var Net = global.CircuitNet;
   var PIN = Parts.PIN_DX;      // 32
-  var WIRE_COLOR = 'var(--wire-red)';
-  var WIRE_HEX = '#e53935';
+  function wireColor(view) {
+    return view === 'schematic' ? '#ffffff' : '#e53935';
+  }
   var PAD = 48;
 
   var CFG = {
@@ -738,7 +739,7 @@
       }
       byWire[p.wire.id] = {
         id: p.wire.id, wireId: p.wire.id, netId: p.netId, pts: pts,
-        d: orthoPath(pts, fillet), color: WIRE_COLOR
+        d: orthoPath(pts, fillet), color: wireColor(view)
       };
     });
 
@@ -781,15 +782,7 @@
     return d + ' L' + fmt(last.x) + ' ' + fmt(last.y);
   }
 
-  /* ---------- 颜色 ---------- */
-
-  function wireColor() {
-    return WIRE_COLOR;
-  }
-
   global.CircuitLayout = {
-    WIRE_COLOR: WIRE_COLOR,
-    WIRE_HEX: WIRE_HEX,
     layoutSchematic: layoutSchematic,
     layoutPictorial: layoutPictorial,
     routeAll: routeAll,

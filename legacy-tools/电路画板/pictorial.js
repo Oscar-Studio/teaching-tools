@@ -20,6 +20,8 @@
     gradient('cell', '11161f 373e49 626875 2d303b 191c23 3d414b') +
     gradient('coil', '303644 8a96a5 dce3eb 748192 3c4553 222631 626a77') +
     `<radialGradient id="lab-face" r=".69"><stop offset=".55" stop-color="#fff"/><stop offset=".9" stop-color="#e4e5e9"/><stop offset="1" stop-color="#acafb6"/></radialGradient>
+    <radialGradient id="lab-halo"><stop stop-color="#fff9bd"/><stop offset=".3" stop-color="#ffcc52" stop-opacity=".62"/><stop offset=".58" stop-color="#ffad2b" stop-opacity=".2"/><stop offset="1" stop-color="#ffa52a" stop-opacity="0"/></radialGradient>
+    <radialGradient id="lab-hot" cx=".5" cy=".64" r=".62"><stop stop-color="#fffffa"/><stop offset=".45" stop-color="#fff6b2"/><stop offset="1" stop-color="#ffbb38"/></radialGradient>
     <radialGradient id="lab-glass" cx=".45" cy=".42" r=".58"><stop stop-color="#8799b4" stop-opacity=".06"/><stop offset=".71" stop-color="#9cadc3" stop-opacity=".23"/><stop offset=".9" stop-color="#e4ecff" stop-opacity=".62"/><stop offset="1" stop-color="#768398"/></radialGradient>
     <radialGradient id="lab-led" cx=".34" cy=".26" r=".78"><stop stop-color="#ffb8a3"/><stop offset=".45" stop-color="#f94639"/><stop offset="1" stop-color="#8c0014"/></radialGradient>
     <pattern id="lab-turn" width="2.3" height="4" patternUnits="userSpaceOnUse"><path d="M0 0v4" stroke="#09101e" stroke-width="1.5"/><path d="M1 0v4" stroke="#fff" stroke-width=".6"/></pattern>
@@ -60,12 +62,14 @@
       </g>`).join('') + rect(-78,5,156,9,'edge',2) +
       [-77,73].map(x => rect(x,-21,5,31,'chrome',2)).join('');
   }
-  function bulb() {
+  function bulb(st, {light = 0} = {}) {
     return base(136, 13) + `
+      <circle class="bulb-glow" cy="-18" r="57" fill="url(#lab-halo)" opacity="${light}"/>
       <path d="M-7 5C-8-4-17-6-17-19a17 17 0 0 1 34 0C17-6 8-4 7 5Z" fill="url(#lab-glass)" stroke="#87909c" stroke-width=".9"/>
+      <path d="M-7 5C-8-4-17-6-17-19a17 17 0 0 1 34 0C17-6 8-4 7 5Z" fill="url(#lab-hot)" opacity="${Math.sqrt(light)}"/>
       <path d="M-12-13Q-16-26-6-31M13-23Q15-17 12-13" fill="none" stroke="white" stroke-width="3.4" stroke-linecap="round" opacity=".82"/>
       <path d="M-4 6L-7-14H7L4 6" stroke="#687080" fill="none"/>
-      <path d="M-7-14l2-3 2 5 2-5 2 5 2-5 2 5 2-2" fill="none" stroke="#bf8531" stroke-width="1.35"/>
+      <path d="M-7-14l2-3 2 5 2-5 2 5 2-5 2 5 2-2" fill="none" stroke="${light ? '#fff' : '#bf8531'}" stroke-width="${1.35 + light}"/>
       ${rect(-8,1,16,9,'copper',1)}
       <ellipse cy="18" rx="14" ry="4" fill="#666970"/>
       ${rect(-13,7,26,12,'chrome',2)}
@@ -95,9 +99,9 @@
         <rect x="-16" y="-43" width="32" height="50" fill="transparent"/>
       </g>`;
   }
-  function meter(unit, st) {
+  function meter(unit, st, {angle:needle = -22.5} = {}) {
     var amp = unit === 'A', marks = '';
-    // 两排刻度共用零点，指针仅示意机械零位。
+    // 两排刻度共用零点，零位 −22.5°，满量程 45°。
     for (var i = -10; i <= 30; i++) {
       var angle = (i - 10) * 2.25;
       marks += `<path transform="rotate(${angle} 0 27)" d="M0-29v${i % 10 === 0 ? -7 : i % 5 === 0 ? -5 : -3}" stroke="#363943" stroke-width="${i % 5 === 0 ? 1 : .7}"/>`;
@@ -110,7 +114,7 @@
       <path d="M-63-69H63L64-63H-64Z" fill="url(#lab-edge)"/>
       <path d="M-59-58H59L61 28H-61Z" fill="url(#lab-face)" stroke="#575960" stroke-width="2"/>
       ${marks}${text(0,8,unit,15)}
-      <path d="M-6 11H6" stroke="#444"/><path d="M0 27L-24-31" stroke="#d82027" stroke-width="1.65"/>
+      <path d="M-6 11H6" stroke="#444"/><path class="needle" transform="rotate(${needle} 0 27)" d="M0 27V-36" stroke="#d82027" stroke-width="1.65"/>
       <circle cy="28" r="8" fill="url(#lab-base)"/><circle cy="28" r="4" fill="url(#lab-chrome)"/>
       <path d="M-66 28H66L72 49H-72Z" fill="url(#lab-body)"/>
       <path d="M-71 49H71" stroke="#666970"/>
@@ -123,9 +127,10 @@
       [-18,-12,-6].map(x => rect(x,-28,3,10,'body',1)).join('') +
       `<path d="M-38-9Q-50-6-51 11M-38-18Q-57-20-61 11" fill="none" stroke="#8b4328" stroke-width="2"/>`;
   }
-  function led() {
+  function led(st, {light = 0} = {}) {
     return base(126,12) + rect(-7,-6,3,21,'chrome') + rect(5,-6,3,21,'chrome') +
       `<path d="M-13-7V-22A13 13 0 0 1 13-22V-7Z" fill="url(#lab-led)"/>
+       <circle cy="-20" r="42" fill="url(#lab-halo)" opacity="${light}"/>
        <path d="M-9-20Q-9-29-3-30" stroke="#fff" stroke-width="3" opacity=".8" stroke-linecap="round" fill="none"/>
        ${rect(-16,-10,32,6,'red',2)}${text(-23,16,'−',13)}${text(23,16,'+',13)}`;
   }
@@ -159,8 +164,8 @@
     switch:    [168, 112, 'S', pair(61,26), knife],
     resistor:  [144, 44, 'R', pair(48,0,false), resistor],
     rheostat:  [236, 96, 'R', rheostatPins, rheostat],
-    ammeter:   [150, 144, 'A', meterPins, st => meter('A', st)],
-    voltmeter: [150, 144, 'V', meterPins, st => meter('V', st)],
+    ammeter:   [150, 144, 'A', meterPins, (st,dc) => meter('A', st, dc)],
+    voltmeter: [150, 144, 'V', meterPins, (st,dc) => meter('V', st, dc)],
     fuse:      [154, 52, 'F', pair(56,3,false), fuse]
   };
   function install(parts) {

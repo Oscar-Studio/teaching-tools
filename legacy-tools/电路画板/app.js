@@ -10,6 +10,8 @@
   var Parts = window.CircuitParts;
   var Net = window.CircuitNet;
   var Layout = window.CircuitLayout;
+  var Sim = window.CircuitSim;
+  var simulation;
 
   var STORE_KEY = 'circuit-board-v1';
 
@@ -161,6 +163,8 @@
       for (var key of ['closed','low','upperLeft','lowerRight']) {
         if (typeof c.props?.[key] === 'boolean') props[key] = c.props[key];
       }
+      var spec = Sim.parameters[c.part];
+      if (spec && c.props?.[spec.key] != null) props[spec.key] = Sim.value(c);
       if (Number.isFinite(c.props?.pct)) props.pct = Math.max(0, Math.min(1, c.props.pct));
       return {id:c.id,part:c.part,...position(c),props};
     });
@@ -332,7 +336,15 @@
   function render() {
     var svg = $('#stage');
     var an = getAnalysis();
+    // 复用相同接线和参数的仿真结果。
+    var inputs = JSON.stringify(state.components.map(c => c.props));
+    if (simulation?.netInfo !== an.netInfo || inputs !== simulation.inputs) {
+      simulation = {...Sim.simulate(state, an.netInfo), netInfo:an.netInfo, inputs};
+    }
+    var wire = Layout.wireColor(state.view);
 
+    var meters = state.components.filter(c => simulation.readings[c.id].unit);
+    $('#meter-strip').textContent = meters.map(c => labelFor(c)+' · '+readingText(c,simulation.readings[c.id])).join('     ');
     svg.setAttribute('width', $('#canvas').clientWidth);
     svg.setAttribute('height', $('#canvas').clientHeight);
     svg.setAttribute('viewBox', '0 0 ' + $('#canvas').clientWidth + ' ' + $('#canvas').clientHeight);
@@ -352,10 +364,10 @@
     var gComps = el('g', { class: 'layer-comps' });
 
     bundle.segments.forEach(function (s) {
-      gRoutes.appendChild(el('path', { d: s.d, class: 'wire', style: '--wc:' + Layout.WIRE_COLOR }));
+      gRoutes.appendChild(el('path', { d: s.d, class: 'wire', style: '--wc:' + wire }));
     });
     bundle.junctions.forEach(function (p) {
-      gRoutes.appendChild(el('circle', { cx: p.x, cy: p.y, r: 4, class: 'junction-dot', style: '--wc:' + Layout.WIRE_COLOR }));
+      gRoutes.appendChild(el('circle', { cx: p.x, cy: p.y, r: 4, class: 'junction-dot', style: '--wc:' + wire }));
     });
     if (ui.rewire) {
       gRoutes.appendChild(el('path', {d:bundle.byWire[ui.rewire.id].d, class:'wire-sel-overlay', 'stroke-dasharray':'5 4'}));
@@ -382,14 +394,21 @@
     if (ui.pendingPin) vp.appendChild(el('path', {class:'preview'}));
     svg.appendChild(vp);
     svg.classList.toggle('wiring', !!ui.pendingPin);
-    $('#canvas').classList.toggle('physical', state.view === 'pictorial');
     $('#empty').hidden = !!state.components.length;
     $('#btn-undo').disabled = !history.length;
     $('#btn-redo').disabled = !future.length;
     for (var id of ['clear','tidy','fit','png','svg','share']) $('#btn-'+id).disabled = !state.components.length;
     transformStage();
-    renderStatus(an);
-    renderIssuePanel(an);
+    var report = {...an, issues:simulation.issues.concat(an.issues)};
+    renderStatus(report);
+    renderIssuePanel(report);
+    updateElectrical();
+    var live = $('#live');
+    live.hidden = !state.components.length;
+    var error = simulation.issues.some(i => i.level === 'error');
+    live.className = error ? 'alert' : simulation.powered ? 'on' : '';
+    live.textContent = error ? '仿真异常 · 检查接线' : '直流仿真 · ' +
+      (!an.source ? '无电源' : simulation.powered ? '通电' : '无电流');
   }
 
   function labelFor(c) {
@@ -415,6 +434,29 @@
     });
   }
 
+  function number(x) {
+    return String(Number(Math.abs(x) < .1 ? x.toPrecision(3) : x.toFixed(3)));
+  }
+
+  function readingText(c, dc) {
+    if (dc.invalid) return '—';
+    if (dc.unit) return number(dc.value)+' '+dc.unit + (dc.warning ? ' · '+dc.warning : '');
+    if (c.part === 'battery') return number(Sim.value(c))+' V';
+    if (c.part === 'rheostat' || c.part === 'resistor') return number(dc.r)+' Ω';
+    return '';
+  }
+
+  function updateElectrical() {
+    var out = $('#electrical'), c = byId(ui.sel);
+    if (!out || !c) return;
+    var dc = simulation.readings[c.id];
+    if (dc.invalid) { out.textContent = '接线异常，暂停显示读数'; return; }
+    out.textContent = dc.unit ? readingText(c,dc) :
+      (c.part === 'rheostat' ? '接入 '+number(dc.r)+' Ω · ' : '') +
+      number(Math.abs(dc.v))+' V · '+number(Math.abs(dc.i))+' A' +
+      (c.part === 'bulb' ? ' · '+number(Math.abs(dc.v*dc.i))+' W' : '');
+  }
+
   function renderComp(c) {
     var def = Parts.get(c.part);
     var g = el('g', {
@@ -423,6 +465,8 @@
       transform: 'translate(' + c.x + ',' + c.y + ')'
     });
 
+    var dc = simulation.readings[c.id];
+    if (c.part === 'switch') g.setAttribute('data-switch', c.props.closed ? 'closed' : 'open');
     var b = Parts.bbox(c, state.view);
     g.appendChild(el('rect', {
       x: -b.w / 2, y: -b.h / 2, width: b.w, height: b.h,
@@ -430,7 +474,7 @@
     }));
 
     var inner = el('g', { transform: c.rot ? 'rotate(' + c.rot + ')' : '' });
-    var art = state.view === 'schematic' ? def.schematic(c.props) : def.body(c.props);
+    var art = state.view === 'schematic' ? def.schematic(c.props) : def.body(c.props,dc);
     var body = el('g', { class: 'art' });
     body.innerHTML = art;
     if (state.view === 'schematic') {
@@ -442,6 +486,13 @@
           n.setAttribute('stroke-width', Parts.SW);
         }
       });
+      if (dc.light) {
+        body.prepend(el('circle',{r:c.part === 'led' ? 11 : 16, fill:'#ffbb36', opacity:dc.light*.85}));
+      }
+      if (c.part === 'rheostat') {
+        body.appendChild(el('rect', {'data-slider':'', x:(c.props.pct ?? .5)*36-26, y:-26,
+          width:16, height:23, fill:'transparent'}));
+      }
     }
     applyUprightTags(body, c.rot || 0);
     inner.appendChild(body);
@@ -458,9 +509,24 @@
     });
     g.appendChild(inner);
 
-    if (state.view === 'pictorial') {
-      var label = el('text', {x:c.props.low && !c.rot ? -18 : 0, y:b.h/2 + 17, 'text-anchor':'middle', class:'comp-label'});
-      label.textContent = labelFor(c);
+    var physical = state.view === 'pictorial';
+    var text = readingText(c,dc);
+    if (physical || text) {
+      var vertical = Math.abs(c.rot % 180) === 90;
+      var above = physical && dc.unit && !c.rot;
+      var label = el('text', {
+        x: vertical ? b.w/2 + 9 : 0,
+        y: vertical ? 5 : above ? -b.h/2-8 : b.h/2 + (physical ? 18 : 8),
+        'text-anchor':vertical ? 'start' : 'middle',
+        'font-size':physical ? 17 : 12, 'font-family':'Arial, sans-serif', fill:'#f5f5f5', class:'reading'
+      });
+      var code = labelFor(c);
+      if (physical && (!dc.unit || code.length > 1)) label.textContent = code + (text ? ' = ' : '');
+      if (text) {
+        var span = el('tspan', {fill:dc.invalid || dc.warning ? '#ffa882' : dc.unit ? '#84e8c4' : '#c4ceda'});
+        span.textContent = text;
+        label.appendChild(span);
+      }
       g.appendChild(label);
     }
     return g;
@@ -621,7 +687,8 @@
     svg.addEventListener('pointerdown', function (e) {
       if (e.button !== 0 || !e.isPrimary || ui.drag) return;
       $('#details').classList.remove('open');
-      var pin = nearestPin(e), pos = world(e);
+      var pin = !ui.pendingPin && e.target.closest('[data-slider]') ? null : nearestPin(e);
+      var pos = world(e);
       var comp = e.target.closest('.comp'), wire = e.target.closest('.wire-hit');
       var d = { pointer:e.pointerId, x:e.clientX, y:e.clientY, moved:false };
       svg.setPointerCapture(e.pointerId);
@@ -643,7 +710,8 @@
           d.id = comp.dataset.id;
           var c = byId(d.id);
           d.mode = e.target.closest('[data-slider]') ? 'slider' : 'move';
-          d.start = {x:c.x,y:c.y,pct:c.props.pct};
+          d.pct = c.props.pct ?? .5;
+          d.start = {x:c.x,y:c.y};
           d.dx = pos.x - c.x;
           d.dy = pos.y - c.y;
           select(c.id);
@@ -677,8 +745,10 @@
         var c = byId(d.id), p = world(e);
         if (d.mode === 'slider') {
           var angle = c.rot * Math.PI / 180;
-          var axis = (p.x-c.x)*Math.cos(angle) + (p.y-c.y)*Math.sin(angle);
-          c.props.pct = Math.round(Math.max(0, Math.min(1, axis/144+.5))*100)/100;
+          var axis = (p.x-c.x-d.dx)*Math.cos(angle) + (p.y-c.y-d.dy)*Math.sin(angle);
+          var pct = Math.round(Math.max(0, Math.min(1, axis/(state.view === 'pictorial' ? 144 : 36)+d.pct))*100)/100;
+          if (pct === c.props.pct) return;
+          c.props.pct = pct;
           $('#p-pct').value = c.props.pct * 100;
           $('#pct-value').textContent = $('#p-pct').value + '%';
         } else {
@@ -708,6 +778,9 @@
         }
         saveCurrentPositions();
         commit(d.mode);
+      } else if (d.mode === 'move' && byId(d.id).part === 'switch') {
+        lastTap = null;
+        $('#p-closed').click();
       } else if (d.mode === 'move') {
         if (lastTap && lastTap.id === d.id && e.timeStamp-lastTap.time < 360) {
           lastTap = null;
@@ -941,7 +1014,8 @@
     if (ui.sel) {
       var c = byId(ui.sel);
       if (!c) return null;
-      return { x: c.x, y: c.y - Parts.bbox(c, state.view).h / 2 };
+      var above = state.view === 'pictorial' && !c.rot && Parts.get(c.part).category === 'meter';
+      return { x: c.x, y: c.y - Parts.bbox(c, state.view).h / 2 - (above ? 24 : 0) };
     }
     if (ui.selWire) {
       var r = routed.filter(function (x) { return x.id === ui.selWire; })[0];
@@ -998,19 +1072,21 @@
   function loadDemo() {
     resetInteraction();
     state.components = []; state.wires = []; state.seq = 1;
-    var B = 'c1', S = 'c2', A = 'c3', L = 'c4', V = 'c5';
+    var B = 'c1', S = 'c2', A = 'c3', L = 'c4', V = 'c5', R = 'c6';
     state.components = [
       { id: B, part: 'battery',   x: 0, y: 0, rot: 0, props: {} },
       { id: S, part: 'switch',    x: 0, y: 0, rot: 0, props: { closed: true } },
-      { id: A, part: 'ammeter',   x: 0, y: 0, rot: 0, props: {} },
+      { id: A, part: 'ammeter',   x: 0, y: 0, rot: 0, props: {low:true} },
       { id: L, part: 'bulb',      x: 0, y: 0, rot: 0, props: {} },
-      { id: V, part: 'voltmeter', x: 0, y: 0, rot: 0, props: {} }
+      { id: V, part: 'voltmeter', x: 0, y: 0, rot: 0, props: {low:true} },
+      { id: R, part: 'rheostat', x: 0, y: 0, rot: 0, props: {pct:.5} }
     ];
-    state.seq = 6;
+    state.seq = 7;
     function w(a, ap, b, bp) {
       state.wires.push({ id: uid('w'), a: { c: a, p: ap }, b: { c: b, p: bp } });
     }
-    w(B, 'a', S, 'a');
+    w(B, 'a', R, 'b');
+    w(R, 'a', S, 'a');
     w(S, 'b', A, 'a');
     w(A, 'b', L, 'a');
     w(L, 'a', V, 'a');
@@ -1022,11 +1098,14 @@
     state.laidOut = { pictorial: false, schematic: false };
     viewBuses = { pictorial: null, schematic: null };
     invalidate();
-    ensureViewLayout('pictorial', true);
+    // 示例让开关、滑片和两只电表都在首屏。
+    var positions = [[410,427],[735,86],[410,75],[135,99],[135,295],[735,417]];
+    state.components.forEach((c,i) => { [c.x,c.y] = positions[i]; });
+    saveCurrentPositions();
     commit('demo');
     renderViewBtns();
     fitView();
-    setHint('示例中电流表与灯泡串联，电压表并联在灯泡两端。');
+    setHint('点开关控制通断，拖动变阻器滑片，观察灯泡和电表。');
   }
 
   function clearAll() {
@@ -1047,29 +1126,33 @@
   function svgMarkup() {
     // 从画布复制绘图层，删除交互元素。导出与在线预览共用同一套标号和接线柱。
     var drawing = $('#stage > g').cloneNode(true);
+    var physical = state.view === 'pictorial';
+    var wire = Layout.wireColor(state.view);
     drawing.querySelectorAll('.layer-hits,.hit,.pin,.preview,.wire-sel-overlay').forEach(n => n.remove());
     drawing.querySelectorAll('.wire').forEach(n => {
       n.removeAttribute('style');
       n.setAttribute('fill','none');
-      n.setAttribute('stroke',Layout.WIRE_HEX);
+      n.setAttribute('stroke',wire);
       n.setAttribute('stroke-width','2.4');
       n.setAttribute('stroke-linecap','round');
     });
     drawing.querySelectorAll('.junction-dot').forEach(n => {
       n.removeAttribute('style');
-      n.setAttribute('fill',Layout.WIRE_HEX);
+      n.setAttribute('fill',wire);
     });
-    drawing.querySelectorAll('.comp-label').forEach(n => {
-      n.setAttribute('fill','#20242b');
-      n.setAttribute('font-family','Arial,sans-serif');
-      n.setAttribute('font-size','18');
-    });
+    if (physical) {
+      drawing.querySelectorAll('.reading').forEach(n => n.setAttribute('fill','#20242b'));
+      drawing.querySelectorAll('.reading tspan').forEach(n => n.setAttribute('fill',
+        n.getAttribute('fill') === '#ffa882' ? '#ad3a15' : '#115b4c'));
+    } else {
+      drawing.querySelectorAll('.sym-text').forEach(n => n.setAttribute('fill',wire));
+    }
     var {minX,minY,w,h} = bounds();
     drawing.setAttribute('transform','translate(' + (32-minX) + ' ' + (32-minY) + ')');
     return '<svg xmlns="http://www.w3.org/2000/svg" width="'+Math.ceil(w+64)+'" height="'+Math.ceil(h+64)+'">' +
       (state.view === 'pictorial' ? window.CircuitArt.defs : '') +
-      '<rect width="100%" height="100%" fill="white"/>' +
-      drawing.outerHTML.replaceAll('var(--wire)','#1c1f24') + '</svg>';
+      '<rect width="100%" height="100%" fill="'+(physical ? '#ffffff' : '#141619')+'"/>' +
+      drawing.outerHTML.replaceAll('var(--wire)',wire) + '</svg>';
   }
 
   function exportSVG() {
@@ -1200,10 +1283,17 @@
     }
 
     var c = ui.sel && byId(ui.sel);
-    if (!c) { box.innerHTML = '<div class="muted">选择元件或导线查看属性</div>'; return; }
+    if (!c) {
+      box.innerHTML = '<div class="muted">点开关控制通断，拖动滑片调节电阻。选中电源或负载可修改参数。</div>';
+      return;
+    }
     var def = Parts.get(c.part);
     var html = '<div class="ins-title">' + labelFor(c) + ' · ' + def.name + '</div>';
-    if (def.category === 'control' && c.part === 'switch') {
+    html += '<div id="electrical"></div>';
+    var spec = Sim.parameters[c.part];
+    if (spec) html += '<label class="row">'+spec.label+'<input id="p-value" type="number" step="any" required min="'+
+      spec.min+'" max="'+spec.max+'" value="'+Sim.value(c)+'">'+spec.unit+'</label>';
+    if (c.part === 'switch') {
       html += '<label class="row"><input type="checkbox" id="p-closed"' +
         (c.props.closed ? ' checked' : '') + '> 开关闭合</label>';
     }
@@ -1217,7 +1307,7 @@
     }
     if (def.category === 'meter') {
       var amp = c.part === 'ammeter';
-      html += '<label class="row">量程<select data-option="low"><option>'+(amp?'3 A':'15 V')+'</option><option'+(c.props.low?' selected':'')+'>'+(amp?'0.6 A':'3 V')+'</option></select></label><div class="muted">指针仅示意零位，不模拟读数。</div>';
+      html += '<label class="row">量程<select data-option="low"><option>'+(amp?'3 A':'15 V')+'</option><option'+(c.props.low?' selected':'')+'>'+(amp?'0.6 A':'3 V')+'</option></select></label><div class="muted">正向用红柱接高电位端，读数随接线实时更新。</div>';
     }
     // 拖旋转按钮能摆出任意角度，这里就得把当前角度补进选项 ——
     // 不然选了 225° 的元件，下拉框一个都不选中，会显示成第一项的 0°
@@ -1233,6 +1323,20 @@
     html += '<button class="danger" id="p-del">删除该元件</button>';
     box.innerHTML = html;
 
+    updateElectrical();
+    if (spec) {
+      var field = $('#p-value');
+      field.onchange = () => {
+        if (!field.validity.valid) {
+          field.value = Sim.value(c);
+          setHint('请输入 '+spec.min+' 至 '+spec.max+' '+spec.unit+' 的数值。');
+          return;
+        }
+        c.props[spec.key] = field.valueAsNumber;
+        commit('value');
+      };
+      field.onkeydown = e => { if (e.key === 'Enter') field.blur(); };
+    }
     box.querySelectorAll('[data-option]').forEach(select => {
       select.onchange = () => {
         c.props[select.dataset.option] = select.selectedIndex === 1;
@@ -1349,6 +1453,8 @@
     if (!shared && !load()) {
       loadDemo();
       history.length = 0;
+    } else if (!shared && state.components.length && !state.components.some(c => c.part === 'rheostat')) {
+      setHint('已恢复电路。点「示例」体验滑动变阻器和实时读数，可撤销返回。');
     }
     prev = snapshot();
     renderViewBtns();
@@ -1359,13 +1465,9 @@
 
   function bounds() {
     var bundle = getRouteBundle();
-    var LABEL_H = state.view === 'pictorial' ? 24 : 0;
-    var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    state.components.forEach(function (c) {
-      var b = Parts.bbox(c, state.view);
-      minX = Math.min(minX, b.x); maxX = Math.max(maxX, b.x + b.w);
-      minY = Math.min(minY, b.y); maxY = Math.max(maxY, b.y + b.h + LABEL_H);
-    });
+    var content = $('#stage .layer-comps').getBBox();
+    var minX = content.x, maxX = content.x+content.width;
+    var minY = content.y, maxY = content.y+content.height;
     bundle.segments.forEach(function (s) {
       minX = Math.min(minX, s.x1, s.x2); maxX = Math.max(maxX, s.x1, s.x2);
       minY = Math.min(minY, s.y1, s.y2); maxY = Math.max(maxY, s.y1, s.y2);

@@ -137,14 +137,11 @@
       name: '滑动变阻器', short: '变阻器', category: 'resistor', twoTerminal: true,
       pins: twoPins(),
       schematic: function (st) {
-        var pct = st && typeof st.pct === 'number' ? st.pct : 0.5;
-        return leads(24) +
-          '<rect x="-24" y="-8" width="48" height="16"/>' +
-          // 斜箭头贯穿电阻体，指向下方滑动接线柱
-          '<line x1="' + (-18 + pct * 36).toFixed(1) + '" y1="-24" x2="' + (-18 + pct * 36).toFixed(1) + '" y2="8"/>' +
-          '<path d="M ' + (-18 + pct * 36).toFixed(1) + ' 8 l -5 -6 M ' + (-18 + pct * 36).toFixed(1) + ' 8 l 5 -6"/>' +
-          // 滑动接线柱（下）
-          '<line x1="18" y1="8" x2="18" y2="26"/>';
+        var x = -18 + (st?.pct ?? .5)*36;
+        // a 接滑片，b 接所选电阻丝端。保留滑片与实物图相同的移动方向。
+        return '<rect x="-20" y="-6" width="40" height="12"/>' +
+          '<path d="M-32 0H-26V-21H' + x + 'V-6m-4-5 4 5 4-5"/>' +
+          (st?.lowerRight ? '<path d="M20 0H32"/>' : '<path d="M-20 0H-23V15H26V0H32"/>');
       }
     },
 

@@ -4,13 +4,13 @@
 <head>
     <meta charset="UTF-8">
     <meta name="description"
-        content="初中物理电路画板：画实物图与电路图，一键互转；自动识别串并联、检查电流表电压表接法，可导出 PNG/SVG。">
+        content="初中物理电路画板，支持直流电路实时仿真、灯泡亮度与电表读数、滑动变阻器调节和实物图与电路图互转。">
     <link rel="canonical" href="https://edu.oscarstudio.cn/%E7%94%B5%E8%B7%AF%E7%94%BB%E6%9D%BF/">
     <meta property="og:type" content="website">
     <meta property="og:site_name" content="Oscar Studio 教学工具">
     <meta property="og:title" content="电路画板 | Oscar Studio 教学工具">
     <meta property="og:description"
-        content="初中物理电路画板：画实物图与电路图，一键互转；自动识别串并联、检查电流表电压表接法，可导出 PNG/SVG。">
+        content="初中物理电路画板，支持直流电路实时仿真、灯泡亮度与电表读数、滑动变阻器调节和实物图与电路图互转。">
     <meta property="og:url" content="https://edu.oscarstudio.cn/%E7%94%B5%E8%B7%AF%E7%94%BB%E6%9D%BF/">
     <meta property="og:image" content="https://edu.oscarstudio.cn/logo.png">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -24,7 +24,6 @@
         :root {
             --wire: #1c1f24;
             --wire-soft: rgba(28, 31, 36, .14);
-            --wire-red: #e53935;
             --panel: var(--canvas);
             --text: var(--ink);
             --text-2: var(--body);
@@ -125,9 +124,6 @@
         }
         #canvas {
             flex: 1; position: relative; min-height: 0; overflow: hidden;
-            background:
-                radial-gradient(circle at 1px 1px, var(--border) 1px, transparent 0) 0 0 / 24px 24px,
-                var(--canvas);
             touch-action: none; cursor: grab;
         }
         #stage {
@@ -141,10 +137,10 @@
 
         /* 线色走 --wc 变量而不是内联 stroke：内联样式优先级高于类规则，
            会把下面 .wire.sel 的选中高亮盖掉，选中时看起来就没反应 */
-        .wire { fill: none; stroke: var(--wc, var(--wire-red)); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+        .wire { fill: none; stroke: var(--wc); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
         .wire.sel, .wire-sel-overlay { stroke: var(--sel); stroke-width: 3.6; }
         .wire-sel-overlay { fill: none; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
-        .junction-dot { fill: var(--wc, var(--wire-red)); stroke: none; pointer-events: none; }
+        .junction-dot { fill: var(--wc); stroke: none; pointer-events: none; }
 
         /* 导线命中区：透明粗描边，比可见线宽 12px，好点中 */
         .wire-hit { vector-effect: non-scaling-stroke; fill: none; stroke: transparent; stroke-width: 14; pointer-events: stroke; cursor: pointer; }
@@ -172,12 +168,23 @@
         #drag-preview .sym-text { fill: currentColor; }
         #stage [data-slider] { pointer-events: all; cursor: ew-resize; }
         .preview { stroke: var(--sel); stroke-width: 2.5; stroke-dasharray: 6 4; fill: none; }
-        .comp-label { pointer-events: none; font: 500 18px Arial, sans-serif; fill: #f5f5f5; }
-        #canvas.physical {
+        #canvas {
+            --wire: #fff;
             --sel: #7dc1ff;
             --wire-soft: #ffffff0d;
             background: radial-gradient(circle at 1px 1px, #ffffff12 .95px, transparent 1px) 0 0 / 24px 24px, #141619;
         }
+        #stage [data-switch] .hit { cursor: pointer; }
+        #stage .reading { pointer-events: none; font-variant-numeric: tabular-nums; }
+        #inspector input[type=number] { flex: 1; width: 68px; padding: 4px 6px; font: inherit; color: var(--ink); background: var(--surface-soft); border: 1px solid var(--border); border-radius: 5px; }
+        #electrical { font-size: 12px; color: var(--text-2); line-height: 1.7; font-variant-numeric: tabular-nums; }
+        #meter-strip { display:none; }
+        #live { display: flex; gap: 8px; align-items:center; position:absolute; bottom: 24px; left:18px; color: #c3cad3; pointer-events:none; font-size:12px; }
+        #live::before { content: ""; width:7px; height:7px; border-radius:50%; background:#84909c; }
+        #live.on::before { background:#74e9af; box-shadow:0 0 8px #5bd299aa; }
+        #live.alert { color:#ffbe82; }
+        #live.alert::before { background: currentColor; }
+        @media (max-width:550px) { #live { left:10px; bottom:20px; font-size:11px; max-width:calc(100% - 210px); } }
         #hint:empty { display:none; }
         #hint {
             position: absolute; left: 50%; bottom: 62px; transform: translateX(-50%); width: max-content; max-width: 94%;
@@ -192,7 +199,7 @@
            还得能正常拖动画布平移。 */
         #float-tools {
             position: absolute; z-index: 5; transform: translate(-50%, -100%);
-            display: inline-flex; align-items: center; gap: 6px; pointer-events: none;
+            display: inline-flex; align-items: center; gap: 6px; pointer-events: none; white-space: nowrap; width: max-content;
         }
         #float-tools[hidden] { display: none; }
         #float-tools > button {
@@ -241,8 +248,8 @@
         #zoom .step { font-size:18px; padding:0 10px; }
         #inspector [data-end] { flex:1; padding:5px 1px; }
         #float-action { background:#187b62; }
-        #empty { position:absolute; left:50%; top:43%; transform:translate(-50%,-50%); text-align:center; color:var(--muted); pointer-events:none; line-height:2; width:90%; }
-        .physical #empty { color:#bcc3cf; }
+        #empty { position:absolute; left:50%; top:43%; transform:translate(-50%,-50%); text-align:center; color:#bcc3cf; pointer-events:none; line-height:2; width:90%; }
+
         #empty b { display:block; font-size:18px; }
         #status { padding:8px 14px; }
         #status-left { white-space: nowrap; }
@@ -259,6 +266,7 @@
             #toolbar button, #export-menu summary { padding:5px 7px; }
             #toolbar .sep {display:none}
             #main {flex-direction:column}
+            #meter-strip:not(:empty) {display:block; flex:none; white-space:pre; overflow-x:auto; background:#1d232a; color:#84e8c4; padding:8px 14px; text-align:center; font: 14px ui-monospace,monospace;}
             #sidebar {width:100%; overflow:visible; padding:0; border:0;}
             #palette-title { display:none; }
             #palette { display:flex; overflow-x:auto; padding:6px; gap:5px; }
@@ -321,6 +329,7 @@
                 </div>
             </div>
             <div id="canvasWrap">
+                <div id="meter-strip"></div>
                 <div id="canvas">
                     <svg id="stage" xmlns="http://www.w3.org/2000/svg"></svg>
                     <div id="empty" hidden><b>从元件库添加第一个元件</b>点击两个接线柱，或从一个接线柱拖到另一个</div>
@@ -329,6 +338,7 @@
                         <button id="float-rot" title="点击旋转 90°，拖动自由旋转，Shift 微调">↻ 旋转</button>
                         <button id="float-del" title="删除选中项（Delete）">删除</button>
                     </div>
+                    <div id="live"></div>
                     <div id="hint" role="status"></div>
                     <div id="zoom">
                         <button id="zoom-out" class="step" aria-label="缩小">−</button>
@@ -346,11 +356,12 @@
             </div>
         </div>
     </div>
-    <script src="pictorial.js?v=20261230b"></script>
-    <script src="parts.js?v=20261230b"></script>
-    <script src="netlist.js?v=20261230b"></script>
-    <script src="layout.js?v=20261230b"></script>
-    <script src="app.js?v=20261230b"></script>
+    <script src="pictorial.js?v=20261230c"></script>
+    <script src="parts.js?v=20261230c"></script>
+    <script src="netlist.js?v=20261230c"></script>
+    <script src="simulation.js?v=20261230c"></script>
+    <script src="layout.js?v=20261230c"></script>
+    <script src="app.js?v=20261230c"></script>
 </body>
 
 </html>
