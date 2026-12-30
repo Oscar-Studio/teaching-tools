@@ -20,15 +20,20 @@
     view: 'pictorial',        // 'pictorial' 实物图 | 'schematic' 电路图
     components: [],
     wires: [],
-    autoLayout: true,         // 电路图视图下是否自动走线
+    autoLayout: true,
+    viewPos: { pictorial: {}, schematic: {} },
+    laidOut: { pictorial: false, schematic: false },
     seq: 1
   };
+
+  var viewBuses = { pictorial: null, schematic: null };
 
   var ui = {
     sel: null,               // 选中的元件 id
     selWire: null,           // 选中的导线 id（与 sel 互斥）
     selWireAt: null,         // 选中导线时记下的点选位置（世界坐标），决定删除按钮贴在哪段线上
     pendingPin: null,        // 连线中：起点 {c, p}
+    selWireGroup: null,      // 当前合并段包含的导线 id 列表
     drag: null,              // 拖拽中
     pan: null,               // 平移中
     scale: 1,
@@ -68,19 +73,31 @@
   /* =====================================================
    * 撤销 / 重做
    * ===================================================== */
+  function validView(v) { return v === 'schematic' ? 'schematic' : 'pictorial'; }
+
   function snapshot() {
     return JSON.stringify({
       components: state.components, wires: state.wires,
-      view: state.view, autoLayout: state.autoLayout, seq: state.seq
+      view: state.view, autoLayout: state.autoLayout, seq: state.seq,
+      viewPos: state.viewPos, laidOut: state.laidOut
     });
   }
   function restore(json) {
     var d = JSON.parse(json);
     state.components = d.components;
     state.wires = d.wires;
-    state.view = d.view;
-    state.autoLayout = d.autoLayout;
-    state.seq = d.seq;
+    state.view = validView(d.view);
+    state.autoLayout = d.autoLayout !== false;
+    state.seq = d.seq || 1;
+    if (d.viewPos && d.laidOut) {
+      state.viewPos = { pictorial: d.viewPos.pictorial || {}, schematic: d.viewPos.schematic || {} };
+      state.laidOut = { pictorial: !!d.laidOut.pictorial, schematic: !!d.laidOut.schematic };
+    } else {
+      state.viewPos = { pictorial: {}, schematic: {} };
+      state.laidOut = { pictorial: false, schematic: false };
+    }
+    viewBuses = { pictorial: null, schematic: null };
+    invalidate();
   }
   function commit(label) {
     history.push(prev);
@@ -96,14 +113,14 @@
     future.push(snapshot());
     restore(history.pop());
     prev = snapshot();
-    save(); render();
+    save(); renderViewBtns(); render();
   }
   function redo() {
     if (!future.length) return;
     history.push(prev);
     restore(future.pop());
     prev = snapshot();
-    save(); render();
+    save(); renderViewBtns(); render();
   }
 
   /* =====================================================
@@ -113,7 +130,8 @@
     try {
       localStorage.setItem(STORE_KEY, JSON.stringify({
         components: state.components, wires: state.wires,
-        view: state.view, autoLayout: state.autoLayout, seq: state.seq
+        view: state.view, autoLayout: state.autoLayout, seq: state.seq,
+        viewPos: state.viewPos, laidOut: state.laidOut, v: 2
       }));
     } catch (e) { /* 隐私模式下忽略 */ }
   }
@@ -121,14 +139,19 @@
     try {
       var raw = localStorage.getItem(STORE_KEY);
       if (!raw) return false;
+      var d = JSON.parse(raw);
+      var legacy = !d.laidOut || !d.viewPos;
       restore(raw);
+      if (legacy) state.laidOut = { pictorial: false, schematic: false };
       return state.components.length > 0;
     } catch (e) { return false; }
   }
 
   function encodeState() {
+    saveCurrentPositions();
     var json = JSON.stringify({
-      c: state.components, w: state.wires, s: state.seq
+      c: state.components, w: state.wires, s: state.seq,
+      v: state.view, vp: state.viewPos, lo: state.laidOut
     });
     return btoa(unescape(encodeURIComponent(json))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   }
@@ -138,7 +161,11 @@
       while (b64.length % 4) b64 += '=';
       var json = decodeURIComponent(escape(atob(b64)));
       var d = JSON.parse(json);
-      return { components: d.c, wires: d.w, seq: d.s || 1 };
+      return {
+        components: d.c, wires: d.w, seq: d.s || 1,
+        view: d.v ? validView(d.v) : null,
+        viewPos: d.vp || null, laidOut: d.lo || null
+      };
     } catch (e) { return null; }
   }
 
@@ -153,8 +180,96 @@
   function invalidate() { analysis = null; }
 
   /* =====================================================
-   * 渲染
+   * 分视图位置记忆
    * ===================================================== */
+
+  function saveCurrentPositions() {
+    var vp = state.viewPos[state.view] || (state.viewPos[state.view] = {});
+    state.components.forEach(function (c) {
+      vp[c.id] = { x: c.x, y: c.y, rot: c.rot || 0 };
+    });
+    if (state.components.length) state.laidOut[state.view] = true;
+  }
+
+  function boxFree(inst, ignoreId, view, posMap) {
+    var b = Parts.bbox(inst, view);
+    return !state.components.some(function (o) {
+      if (o.id === ignoreId) return false;
+      var p = posMap && posMap[o.id] ? posMap[o.id] : o;
+      var ob = Parts.bbox({ part: o.part, x: p.x, y: p.y, rot: p.rot || 0 }, view);
+      return b.x < ob.x + ob.w + 8 && b.x + b.w + 8 > ob.x &&
+             b.y < ob.y + ob.h + 8 && b.y + b.h + 8 > ob.y;
+    });
+  }
+
+  function placeMissingInView(view) {
+    var vp = state.viewPos[view] || (state.viewPos[view] = {});
+    var missing = state.components.filter(function (c) { return !vp[c.id]; });
+    if (!missing.length) return;
+
+    var an = getAnalysis();
+    var lay = view === 'schematic' ? Layout.layoutSchematic(state, an) : Layout.layoutPictorial(state, an);
+    missing.forEach(function (c, idx) {
+      var cand = lay && lay.positions[c.id];
+      var rot = cand ? cand.rot || 0 : 0;
+      var x = cand ? cand.x : 0, y = cand ? cand.y : 0;
+      if (!cand || !boxFree({ part: c.part, x: x, y: y, rot: rot }, c.id, view, vp)) {
+        for (var k = idx; k < 300; k++) {
+          var tx = 160 + (k % 6) * 210, ty = 160 + Math.floor(k / 6) * 170;
+          if (boxFree({ part: c.part, x: tx, y: ty, rot: 0 }, c.id, view, vp)) { x = tx; y = ty; rot = 0; break; }
+        }
+      }
+      vp[c.id] = { x: x, y: y, rot: rot };
+    });
+  }
+
+  function applySavedPositions(view) {
+    var vp = state.viewPos[view] || {};
+    state.components.forEach(function (c) {
+      var p = vp[c.id];
+      if (p) { c.x = p.x; c.y = p.y; c.rot = p.rot || 0; }
+    });
+  }
+
+  function ensureViewLayout(view, force) {
+    if (force || !state.laidOut[view]) {
+      var an = getAnalysis();
+      var layout = view === 'schematic' ? Layout.layoutSchematic(state, an) : Layout.layoutPictorial(state, an);
+      var nextPos = {};
+      state.components.forEach(function (c) {
+        var p = (layout && layout.positions[c.id]) || { x: c.x, y: c.y, rot: c.rot || 0 };
+        nextPos[c.id] = { x: p.x, y: p.y, rot: p.rot || 0 };
+      });
+      state.viewPos[view] = nextPos;
+      state.laidOut[view] = true;
+      viewBuses[view] = (layout && layout.buses) || [];
+    } else {
+      placeMissingInView(view);
+    }
+    applySavedPositions(view);
+  }
+
+  /* =====================================================
+   * 渲染与走线缓存
+   * ===================================================== */
+
+  var routed = [];
+  var routeCacheKey = '', routeBundle = null;
+
+  function getRouteBundle() {
+    var buses = viewBuses[state.view] || [];
+    var key = state.view + '|' + JSON.stringify(buses) + '|' +
+      state.components.map(function (c) { return [c.id, c.part, Math.round(c.x * 10) / 10, Math.round(c.y * 10) / 10, c.rot || 0].join(','); }).join(';') +
+      '|' + state.wires.map(function (w) { return [w.id, w.a.c, w.a.p, w.b.c, w.b.p].join(','); }).join(';');
+    if (!routeBundle || key !== routeCacheKey) {
+      routeBundle = Layout.routeAll(state, {
+        view: state.view, netInfo: getAnalysis().netInfo, buses: buses
+      });
+      routeCacheKey = key;
+    }
+    return routeBundle;
+  }
+
   function render() {
     var svg = $('#stage');
     var an = getAnalysis();
@@ -163,40 +278,34 @@
     svg.setAttribute('height', $('#canvas').clientHeight);
     svg.setAttribute('viewBox', '0 0 ' + $('#canvas').clientWidth + ' ' + $('#canvas').clientHeight);
 
-    while (svg.firstChild) svg.removeChild(svg.firstChild);   // 必须清空，否则每次重绘叠加一份
+    while (svg.firstChild) svg.removeChild(svg.firstChild);
 
     var vp = el('g', {
       transform: 'translate(' + ui.tx + ',' + ui.ty + ') scale(' + ui.scale + ')'
     });
 
-    var layout = null;
-    if (state.autoLayout && an.ok) {
-      layout = state.view === 'schematic'
-        ? Layout.layoutSchematic(state, an)
-        : Layout.layoutPictorial(state, an);
-      if (layout) {
-        // 自动布局会改写坐标，落到 state 上
-        state.components.forEach(function (c) {
-          var p = layout.positions[c.id];
-          if (p) { c.x = p.x; c.y = p.y; if (p.rot != null) c.rot = p.rot; }
-        });
-      }
-    }
+    var bundle = getRouteBundle();
+    routed = state.wires.map(function (w) { return bundle.byWire[w.id]; }).filter(Boolean);
 
     var gRoutes = el('g', { class: 'layer-routes' });
     var gHits = el('g', { class: 'layer-hits' });
     var gComps = el('g', { class: 'layer-comps' });
 
-    // 走线必须在自动布局写回坐标之后算，否则量的是上一帧的引脚位置
-    routed = buildRoutes();
-    routed.forEach(function (r) {
-      gRoutes.appendChild(el('path', {
-        d: r.d, class: 'wire' + (ui.selWire === r.id ? ' sel' : ''),
-        // 只设 --wc 变量，让 .wire.sel 的选中高亮还能生效
-        style: '--wc:' + r.color
+    bundle.segments.forEach(function (s) {
+      gRoutes.appendChild(el('path', { d: s.d, class: 'wire', style: '--wc:' + Layout.WIRE_COLOR }));
+    });
+    bundle.junctions.forEach(function (p) {
+      gRoutes.appendChild(el('circle', { cx: p.x, cy: p.y, r: 4, class: 'junction-dot', style: '--wc:' + Layout.WIRE_COLOR }));
+    });
+    if (ui.selWire && bundle.byWire[ui.selWire]) {
+      gRoutes.appendChild(el('path', { d: bundle.byWire[ui.selWire].d, class: 'wire-sel-overlay' }));
+    }
+    bundle.segments.forEach(function (s) {
+      if (!s.wireIds.length) return;
+      gHits.appendChild(el('path', {
+        d: s.d, class: 'wire-hit',
+        'data-wire': s.wireIds[0], 'data-wires': s.wireIds.join(',')
       }));
-      // 命中区：透明粗描边，比线宽宽 12px，手指/鼠标都好点中
-      gHits.appendChild(el('path', { d: r.d, class: 'wire-hit', 'data-wire': r.id }));
     });
     state.components.forEach(function (c) { gComps.appendChild(renderComp(c, an)); });
 
@@ -210,55 +319,25 @@
     updateFloatTools();
   }
 
-  /* =====================================================
-   * 走线几何
-   *
-   * 每根 state.wires 各算各的正交折线，绕开其它元件。
-   * 分成「画出来的线」和「state.wires」两份唯一的映射，是导线能被
-   * 点选、能被删除的前提 —— 之前电路图视图的走线是布局顺手给的
-   * 结构线，一段线对应哪一根连线根本查不到。
-   * ===================================================== */
-  var routed = [];
-
-  function buildRoutes() {
-    var an = getAnalysis();
-    // 所有元件都是障碍，两端也不例外：靠 stub 把引脚引到机身外面，
-    // 线才不会横穿自己元件的机身（那看上去就像接到了另一个接线柱上）。
-    var obs = Layout.obstaclesOf(state);
-    // 实物图拐角画得更圆，像一根手拉的软导线；电路图走教科书的硬折角
-    var fillet = state.view === 'pictorial' ? 24 : 10;
-    var out = [];
-
-    state.wires.forEach(function (w) {
-      var ca = byId(w.a.c), cb = byId(w.b.c);
-      if (!ca || !cb) return;
-      var pa = Parts.pinPos(ca, w.a.p), pb = Parts.pinPos(cb, w.b.p);
-      var mid = Layout.routeWire(Layout.stub(ca, w.a.p), Layout.stub(cb, w.b.p), obs);
-      var pts = [pa].concat(mid, [pb]);
-      out.push({
-        id: w.id,
-        pts: pts,
-        d: Layout.orthoPath(pts, fillet),
-        color: wireStrokeOf(w, an)
-      });
-    });
-    return out;
-  }
-
-  /** 实物图按节点电位着色（正极红、负极黑、其它灰），电路图统一走主题色 */
-  function wireStrokeOf(w, an) {
-    if (state.view !== 'pictorial' || !an.source) return 'var(--wire)';
-    var net = an.netInfo.netOf[Net.pinKey(w.a.c, w.a.p)];
-    return Layout.wireColor(net, an.S, an.T);
-  }
-
   function pinLabel(ref) {
     var c = byId(ref.c);
-    return (c ? Parts.get(c.part).short : ref.c) + ' ' + ref.p;
+    if (!c) return ref.c + ' ' + ref.p;
+    var def = Parts.get(c.part);
+    var same = state.components.filter(function (o) { return o.part === c.part; });
+    var name = def.short + (same.length > 1 ? (same.indexOf(c) + 1) : '');
+    var pin = def.fixedPosts ? ref.p + (ref.p === 'a' ? '(+)' : '(−)') : ref.p;
+    return name + ' ' + pin;
   }
 
   function wireById(id) {
     return state.wires.filter(function (w) { return w.id === id; })[0] || null;
+  }
+
+  function applyUprightTags(body, rot) {
+    body.querySelectorAll('text[data-upright]').forEach(function (t) {
+      var tx = t.getAttribute('x') || 0, ty = t.getAttribute('y') || 0;
+      t.setAttribute('transform', 'rotate(' + (-rot) + ' ' + tx + ' ' + ty + ')');
+    });
   }
 
   function renderComp(c, an) {
@@ -266,53 +345,48 @@
     var g = el('g', {
       class: 'comp' + (ui.sel === c.id ? ' sel' : '') + ' ghost-' + state.view,
       'data-id': c.id,
-      transform: 'translate(' + c.x + ',' + c.y + ')' + (c.rot ? ' rotate(' + c.rot + ')' : '')
+      transform: 'translate(' + c.x + ',' + c.y + ')'
     });
 
-    // 命中区
-    var b = Parts.bbox(c);
+    var b = Parts.bbox(c, state.view);
     g.appendChild(el('rect', {
       x: -b.w / 2, y: -b.h / 2, width: b.w, height: b.h,
       class: 'hit', rx: 6
     }));
 
+    var inner = el('g', { transform: c.rot ? 'rotate(' + c.rot + ')' : '' });
     var art = state.view === 'schematic' ? def.schematic(c.props) : def.pictorial(c.props);
     var body = el('g', { class: 'art' });
     body.innerHTML = art;
-    // 电路图符号统一走主题色。fill 必须显式给 none：
-    // SVG 的初始 fill 是黑色，不给的话灯泡/电阻/电表全成了黑坨坨。
     if (state.view === 'schematic') {
       body.querySelectorAll('*').forEach(function (n) {
         if (n.tagName === 'text') n.setAttribute('class', 'sym-text');
         else {
           n.setAttribute('stroke', 'var(--wire)');
           n.setAttribute('fill', 'none');
-          // 线宽也得显式给：SVG 初始值是 1，比导线细一大截，
-          // 页面上和导出的 SVG 还会不是一个粗细
           n.setAttribute('stroke-width', Parts.SW);
         }
       });
     } else {
-      // 实物图的接线柱按所在节点的电位上色，和导线同一套规则。
-      // art 里写的是 fill:var(--post-a) / var(--post-b)，实际色值注入在这一层。
       body.setAttribute('style', postVarCss(Layout.postColors(an, c)));
     }
-    g.appendChild(body);
+    applyUprightTags(body, c.rot || 0);
+    inner.appendChild(body);
 
-    // 引脚。data-pin 必须挂在这个 <g> 上：事件处理读的是 closest('.pin').getAttribute，
-    // 挂在内层 circle 上会读成 null，于是每一根线都静默落到 pins[0]（a 脚）。
     def.pins.forEach(function (p) {
       var g2 = el('g', { class: 'pin', 'data-pin': p.id });
       g2.appendChild(el('circle', { cx: p.x, cy: p.y, r: 7, class: 'pin-hit' }));
       if (ui.pendingPin && ui.pendingPin.c === c.id && ui.pendingPin.p === p.id) {
         g2.appendChild(el('circle', { cx: p.x, cy: p.y, r: 11, class: 'pin-active' }));
       }
-      g.appendChild(g2);
+      inner.appendChild(g2);
     });
+    g.appendChild(inner);
 
-    var label = el('text', {
-      x: 0, y: b.h / 2 + 16, 'text-anchor': 'middle', class: 'comp-label'
-    });
+    var vertical = Math.abs((c.rot || 0) % 180) === 90;
+    var label = el('text', vertical
+      ? { x: b.w / 2 + 14, y: 4, 'text-anchor': 'start', class: 'comp-label' }
+      : { x: 0, y: b.h / 2 + 18, 'text-anchor': 'middle', class: 'comp-label' });
     label.textContent = def.short;
     g.appendChild(label);
     return g;
@@ -326,16 +400,13 @@
     $('#status-left').textContent =
       '元件 ' + state.components.length + ' · 导线 ' + state.wires.length +
       ' · 节点 ' + nets + ' · 用电器 ' + loads +
-      (an.ok ? ' · ' + topologyName(an) : '');
+      (an.source ? ' · ' + topologyName(an) : '');
   }
 
   function topologyName(an) {
-    var n = an.steps.filter(function (s) { return s.kind === 'parallel'; }).length;
-    if (!n) return '单回路串联';
-    if (n === 1) {
-      var p = an.steps.filter(function (s) { return s.kind === 'parallel'; })[0];
-      return p.items.length >= 2 ? '并联电路' : '串并联';
-    }
+    if (!an.spTree) return an.source ? (an.ok ? '非标准支路拓扑' : '回路未闭合') : '无电源';
+    if (an.parallelCount === 0) return an.ok ? '单回路串联' : '串联未闭合';
+    if (an.spTree.kind === 'parallel') return '并联电路';
     return '串并联混合';
   }
 
@@ -382,13 +453,19 @@
         return;
       }
       if (wireG) {
-        // 和元件一致：按下先选中，没拖动就只是选中；拖动了照样是平移画布
         var r0 = box.getBoundingClientRect();
         var at = {
           x: (e.clientX - r0.left - ui.tx) / ui.scale,
           y: (e.clientY - r0.top - ui.ty) / ui.scale
         };
-        selectWire(wireG.getAttribute('data-wire'), at);
+        var group = (wireG.getAttribute('data-wires') || wireG.getAttribute('data-wire')).split(',').filter(Boolean);
+        var pickId = group[0] || wireG.getAttribute('data-wire');
+        if (group.length > 1 && ui.selWireAt) {
+          var dist = Math.hypot(at.x - ui.selWireAt.x, at.y - ui.selWireAt.y);
+          var curIdx = group.indexOf(ui.selWire);
+          if (dist < 24 / ui.scale && curIdx >= 0) pickId = group[(curIdx + 1) % group.length];
+        }
+        selectWire(pickId, at, group);
         ui.pan = { x: e.clientX, y: e.clientY, tx: ui.tx, ty: ui.ty };
         box.setPointerCapture(e.pointerId);
         return;
@@ -408,8 +485,9 @@
         c.x = snap((e.clientX - r.left - ui.tx) / ui.scale - ui.drag.grabDX);
         c.y = snap((e.clientY - r.top - ui.ty) / ui.scale - ui.drag.grabDY);
         ui.drag.moved = true;
-        state.autoLayout = false;    // 手动拖过就不再自动排线
-        invalidate();
+        state.viewPos[state.view][c.id] = { x: c.x, y: c.y, rot: c.rot || 0 };
+        state.laidOut[state.view] = true;
+        viewBuses[state.view] = null;
         render();
         return;
       }
@@ -435,7 +513,8 @@
       var c = byId(compG.getAttribute('data-id'));
       if (!c) return;
       c.rot = ((c.rot || 0) + 90) % 360;
-      state.autoLayout = false;
+      state.viewPos[state.view][c.id] = { x: c.x, y: c.y, rot: c.rot };
+      viewBuses[state.view] = null;
       invalidate(); commit('rotate');
     });
 
@@ -484,14 +563,16 @@
     ui.sel = id;
     ui.selWire = null;
     ui.selWireAt = null;
+    ui.selWireGroup = null;
     render();
     renderInspector();
   }
 
-  function selectWire(id, at) {
+  function selectWire(id, at, group) {
     ui.sel = null;
     ui.selWire = id;
     ui.selWireAt = at || null;
+    ui.selWireGroup = group || null;
     render();
     renderInspector();
   }
@@ -501,6 +582,7 @@
    * ===================================================== */
   function addPart(partId, x, y) {
     var def = Parts.get(partId);
+    saveCurrentPositions();
     var c = {
       id: uid('c'), part: partId,
       x: x == null ? 120 + Math.random() * 200 : x,
@@ -509,9 +591,11 @@
     };
     state.components.push(c);
     invalidate();
+    placeMissingInView(state.view);
+    applySavedPositions(state.view);
     commit('add');
     select(c.id);
-    setHint('已放入「' + def.name + '」。拖动引脚之间的空档可连线，双击可旋转。');
+    setHint('已放入「' + def.name + '」。依次点击两个接线柱即可连线，双击元件可旋转。');
   }
 
   function deleteSelected() {
@@ -577,7 +661,8 @@
       var step = ev.shiftKey ? 1 : 15;
       c.rot = ((Math.round(deg / step) * step) % 360 + 360) % 360;
       moved = true;
-      state.autoLayout = false;   // 手动摆了角度，自动布局就别再改回来
+      state.viewPos[state.view][c.id] = { x: c.x, y: c.y, rot: c.rot };
+      viewBuses[state.view] = null;
       render();
     }
     function onUp() {
@@ -594,7 +679,7 @@
     if (ui.sel) {
       var c = byId(ui.sel);
       if (!c) return null;
-      return { x: c.x, y: c.y - Parts.bbox(c).h / 2 };
+      return { x: c.x, y: c.y - Parts.bbox(c, state.view).h / 2 };
     }
     if (ui.selWire) {
       var r = routed.filter(function (x) { return x.id === ui.selWire; })[0];
@@ -636,32 +721,38 @@
     return { x: mid.x, y: mid.y };
   }
 
-  /** 一键转换：实物图 ⇄ 电路图 */
-  function convert() {
-    var an = getAnalysis();
-    if (!an.ok) {
-      setHint('电路还连不完整，先把回路接通。');
-      return;
-    }
-    state.view = state.view === 'pictorial' ? 'schematic' : 'pictorial';
-    state.autoLayout = true;
+  function switchToView(target, label) {
+    if (target !== 'pictorial' && target !== 'schematic') return;
+    if (target === state.view) return;
+    saveCurrentPositions();
+    state.view = target;
     invalidate();
-    commit('convert');
-    setTimeout(fitView, 0);
-    setHint(state.view === 'schematic'
-      ? '已转换成电路图：主回路为矩形，并联支路上下对齐。'
-      : '已转换成实物图：元件散放，导线按极性着色（正极红、负极黑）。');
+    ensureViewLayout(target, false);
+    commit(label);
     renderViewBtns();
+    setTimeout(fitView, 0);
+  }
+
+  /** 一键转换：实物图 ⇄ 电路图（回路未闭合或复杂拓扑也允许，自动兜底排布） */
+  function convert() {
+    switchToView(state.view === 'pictorial' ? 'schematic' : 'pictorial', 'convert');
+    var an = getAnalysis();
+    if (state.view === 'schematic') {
+      setHint(an.ok
+        ? '已转换成电路图：主回路为矩形、并联支路对齐，所有导线统一红色。'
+        : '已转换成电路图：未闭合或未接入的部分已自动整齐排列，接线提示见左侧。');
+    } else {
+      setHint('已转换成实物图：连接关系保持不变，所有导线统一红色。');
+    }
   }
 
   function tidy() {
-    var an = getAnalysis();
-    if (!an.ok) { setHint('回路不完整，暂不能自动排布。'); return; }
-    state.autoLayout = true;
+    if (!state.components.length) { setHint('请先添加元件。'); return; }
     invalidate();
+    ensureViewLayout(state.view, true);
     commit('tidy');
     setTimeout(fitView, 0);
-    setHint('已按规范重新排布。');
+    setHint('已按规范重新排布当前视图。');
   }
 
   function loadDemo() {
@@ -678,15 +769,19 @@
     function w(a, ap, b, bp) {
       state.wires.push({ id: uid('w'), a: { c: a, p: ap }, b: { c: b, p: bp } });
     }
-    w(B, 'a', S, 'a');   // 电池+ → 开关
-    w(S, 'b', A, 'a');   // 开关 → 电流表
-    w(A, 'b', L, 'a');   // 电流表 → 灯泡
-    w(L, 'a', V, 'a');   // 电压表并在灯泡两端
+    w(B, 'a', S, 'a');
+    w(S, 'b', A, 'a');
+    w(A, 'b', L, 'a');
+    w(L, 'a', V, 'a');
     w(L, 'b', V, 'b');
     w(V, 'b', B, 'b');
-    invalidate();
     state.view = 'pictorial';
     state.autoLayout = true;
+    state.viewPos = { pictorial: {}, schematic: {} };
+    state.laidOut = { pictorial: false, schematic: false };
+    viewBuses = { pictorial: null, schematic: null };
+    invalidate();
+    ensureViewLayout('pictorial', true);
     commit('demo');
     renderViewBtns();
     setTimeout(fitView, 0);
@@ -695,6 +790,10 @@
 
   function clearAll() {
     state.components = []; state.wires = [];
+    state.viewPos = { pictorial: {}, schematic: {} };
+    state.laidOut = { pictorial: false, schematic: false };
+    viewBuses = { pictorial: null, schematic: null };
+    ui.sel = null; ui.selWire = null;
     invalidate();
     commit('clear');
     setHint('已清空。');
@@ -706,30 +805,29 @@
   /** 导出的 SVG 是独立文件，页面上的 CSS 变量它一个都没有，
    *  var() 留着就是无效值（接线柱会变回默认黑）。这里换成具体色值。 */
   var EXPORT_VARS = {
-    'var(--wire-pos)': '#e04a4a',
-    'var(--wire-neg)': '#2b2f36',
-    'var(--wire-mid)': '#6b7280'
+    'var(--post-pos)': '#e53935',
+    'var(--post-neg)': '#64748b',
+    'var(--post-plain)': '#94a3b8',
+    'var(--wire-pos)': '#e53935',
+    'var(--wire-neg)': '#e53935',
+    'var(--wire-mid)': '#e53935'
   };
   function resolveVars(s, postMap) {
-    // 先把接线柱占位的 var(--post-a/b) 换成按电位算出的颜色，再把主题变量换成具体色值。
-    // 顺序不能反：postMap 里存的就是 var(--wire-*) 这一类，要留到下一步才展开。
     s = s.replace(/var\(--post-([ab])\)/g, function (m, pin) {
-      return (postMap && postMap[pin]) || 'var(--wire-mid)';
+      return (postMap && postMap[pin]) || 'var(--post-plain)';
     });
-    return s.replace(/var\(--wire-(?:pos|neg|mid)\)/g, function (m) { return EXPORT_VARS[m]; });
+    return s.replace(/var\(--(?:post-(?:pos|neg|plain)|wire-(?:pos|neg|mid))\)/g, function (m) { return EXPORT_VARS[m]; });
   }
 
-  /** {a:'var(--wire-pos)',...} → '--post-a:var(--wire-pos);--post-b:var(--wire-neg)' */
   function postVarCss(colors) {
     return Object.keys(colors)
       .map(function (k) { return '--post-' + k + ':' + colors[k]; }).join(';');
   }
 
   function svgMarkup() {
-    var routes = buildRoutes();
+    var bundle = getRouteBundle();
     var an = getAnalysis();
 
-    // 画布范围按「元件 + 走线」的实际几何算，不再依赖布局给的 width/height
     var LABEL_H = 36, PAD = 40;
     var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     function grow(x, y) {
@@ -739,27 +837,39 @@
       if (y > maxY) maxY = y;
     }
     state.components.forEach(function (c) {
-      var b = Parts.bbox(c);
+      var b = Parts.bbox(c, state.view);
       grow(b.x, b.y);
       grow(b.x + b.w, b.y + b.h + LABEL_H);
     });
-    routes.forEach(function (r) { r.pts.forEach(function (p) { grow(p.x, p.y); }); });
+    bundle.segments.forEach(function (s) {
+      grow(s.x1, s.y1); grow(s.x2, s.y2);
+      grow(Math.min(s.x1, s.x2) - 8, Math.min(s.y1, s.y2) - 8);
+      grow(Math.max(s.x1, s.x2) + 8, Math.max(s.y1, s.y2) + 8);
+    });
     if (!isFinite(minX)) { minX = 0; minY = 0; maxX = 600; maxY = 400; }
 
     var w = Math.max(600, maxX - minX + PAD * 2);
     var h = Math.max(400, maxY - minY + PAD * 2);
 
     var inner = [];
-    inner.push('<g fill="none" stroke="#1c1f24" stroke-width="2.2" stroke-linecap="round"' +
+    inner.push('<rect x="' + minX + '" y="' + minY + '" width="' + (maxX - minX) + '" height="' + (maxY - minY) + '" fill="#ffffff"/>');
+    inner.push('<g fill="none" stroke="' + Layout.WIRE_HEX + '" stroke-width="2.4" stroke-linecap="round"' +
       ' stroke-linejoin="round">' +
-      routes.map(function (r) { return '<path d="' + r.d + '"/>'; }).join('') + '</g>');
+      bundle.segments.map(function (s) { return '<path d="' + s.d + '"/>'; }).join('') + '</g>');
+    inner.push('<g fill="' + Layout.WIRE_HEX + '">' +
+      bundle.junctions.map(function (p) { return '<circle cx="' + p.x + '" cy="' + p.y + '" r="4"/>'; }).join('') + '</g>');
+
     state.components.forEach(function (c) {
       var def = Parts.get(c.part);
-      // 实物图接线柱的 var(--post-a/b) 交给 resolveVars 就地换成色值，
-      // 和页面上的 <g style> 注入走的是同一份 Layout.postColors 结果
       var posts = state.view === 'pictorial' ? Layout.postColors(an, c) : null;
-      var art = resolveVars(state.view === 'schematic' ? def.schematic(c.props) : def.pictorial(c.props), posts);
-      // 电路图符号在页面里靠 CSS 变量取色，导出时必须显式给描边，否则全变黑块
+      var rawArt = state.view === 'schematic' ? def.schematic(c.props) : def.pictorial(c.props);
+      if (c.rot) {
+        var holder = document.createElementNS(NS, 'g');
+        holder.innerHTML = rawArt;
+        applyUprightTags(holder, c.rot);
+        rawArt = holder.innerHTML;
+      }
+      var art = resolveVars(rawArt, posts);
       var wrapped = state.view === 'schematic'
         ? '<g fill="none" stroke="#1c1f24" stroke-width="2.4" stroke-linecap="round"' +
           ' stroke-linejoin="round">' + art + '</g>'
@@ -797,11 +907,14 @@
   }
 
   function exportJSON() {
+    saveCurrentPositions();
     var data = JSON.stringify({
-      version: 1,
+      version: 2,
       view: state.view,
       components: state.components,
-      wires: state.wires
+      wires: state.wires,
+      viewPos: state.viewPos,
+      laidOut: state.laidOut
     }, null, 2);
     download(new Blob([data], { type: 'application/json' }), '电路图.json');
   }
@@ -812,11 +925,42 @@
       try {
         var d = JSON.parse(r.result);
         if (!Array.isArray(d.components) || !Array.isArray(d.wires)) throw new Error('bad');
-        state.components = d.components;
-        state.wires = d.wires;
-        state.seq = 1000;
+        var comps = d.components.filter(function (c) { return c && typeof c.id === 'string' && Parts.get(c.part); });
+        var ids = {};
+        var maxN = 1;
+        comps.forEach(function (c) {
+          ids[c.id] = true;
+          var m = String(c.id).match(/(\d+)$/);
+          if (m) maxN = Math.max(maxN, +m[1] + 1);
+          c.x = isFinite(c.x) ? c.x : 0; c.y = isFinite(c.y) ? c.y : 0;
+          c.rot = isFinite(c.rot) ? c.rot : 0; c.props = c.props || {};
+        });
+        var wires = d.wires.filter(function (w) {
+          if (w && w.id) {
+            var mw = String(w.id).match(/(\d+)$/);
+            if (mw) maxN = Math.max(maxN, +mw[1] + 1);
+          }
+          return w && w.a && w.b && ids[w.a.c] && ids[w.b.c];
+        });
+        state.components = comps;
+        state.wires = wires;
+        state.seq = maxN + 1;
+        state.view = d.view === 'schematic' || d.view === 'pictorial' ? d.view : state.view;
+        if (d.version >= 2 && d.viewPos && d.laidOut) {
+          state.viewPos = { pictorial: d.viewPos.pictorial || {}, schematic: d.viewPos.schematic || {} };
+          state.laidOut = { pictorial: !!d.laidOut.pictorial, schematic: !!d.laidOut.schematic };
+        } else {
+          state.viewPos = { pictorial: {}, schematic: {} };
+          state.laidOut = { pictorial: false, schematic: false };
+        }
+        viewBuses = { pictorial: null, schematic: null };
+        ui.sel = null; ui.selWire = null;
         invalidate();
+        ensureViewLayout(state.view, !state.laidOut[state.view]);
         commit('import');
+        renderViewBtns();
+        renderInspector();
+        setTimeout(fitView, 0);
         setHint('已导入。');
       } catch (e) {
         setHint('这个 JSON 读不了，请选择本工具导出的文件。');
@@ -876,9 +1020,14 @@
 
     if (ui.selWire) {
       var w = wireById(ui.selWire);
+      var grp = (ui.selWireGroup || []).filter(function (id) { return !!wireById(id); });
+      var extra = grp.length > 1
+        ? '<div class="muted">此处合并显示了 ' + grp.length + ' 根同节点导线（当前第 ' +
+          (grp.indexOf(ui.selWire) + 1) + ' 根），原地再点可切换。</div>'
+        : '';
       box.innerHTML = w
         ? '<div class="ins-title">导线</div><div class="muted">' +
-            esc(pinLabel(w.a)) + ' ↔ ' + esc(pinLabel(w.b)) + '</div>' +
+            esc(pinLabel(w.a)) + ' ↔ ' + esc(pinLabel(w.b)) + '</div>' + extra +
             '<button class="danger" id="p-del">删除该导线</button>'
         : '<div class="muted">选中一个元件可改属性</div>';
       if (w) $('#p-del').onclick = deleteSelected;
@@ -920,7 +1069,10 @@
       c.props.pct = pct.value / 100; invalidate(); render();
     };
     $('#p-rot').onchange = function (e) {
-      c.rot = +e.target.value; state.autoLayout = false; invalidate(); commit('rot');
+      c.rot = +e.target.value;
+      state.viewPos[state.view][c.id] = { x: c.x, y: c.y, rot: c.rot };
+      viewBuses[state.view] = null;
+      invalidate(); commit('rot');
     };
     $('#p-del').onclick = deleteSelected;
   }
@@ -949,11 +1101,7 @@
 
     $$('.viewbtn').forEach(function (b) {
       b.addEventListener('click', function () {
-        state.view = b.getAttribute('data-view');
-        state.autoLayout = true;
-        invalidate(); commit('view');
-        renderViewBtns();
-        setTimeout(fitView, 0);
+        switchToView(b.getAttribute('data-view'), 'view');
       });
     });
 
@@ -987,7 +1135,7 @@
       if (meta && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
       else if (meta && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); }
       else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSelected(); }
-      else if (e.key === 'Escape') { ui.pendingPin = null; ui.sel = null; ui.selWire = null; ui.selWireAt = null; render(); renderInspector(); }
+      else if (e.key === 'Escape') { ui.pendingPin = null; ui.sel = null; ui.selWire = null; ui.selWireAt = null; ui.selWireGroup = null; render(); renderInspector(); }
     });
 
     window.addEventListener('resize', render);
@@ -995,24 +1143,39 @@
     // 主题切换 → 重绘（符号走 CSS 变量，通常无需重排）
     document.documentElement.addEventListener('themechange', function () { render(); });
 
-    // 启动数据
-    // prev 要在第一次 commit（loadDemo）之前就位，否则压进去的是 null
     prev = snapshot();
+    var loadedAny = false;
     var fromUrl = location.search.match(/[?&]d=([^&]+)/);
     if (fromUrl) {
       var d = decodeState(decodeURIComponent(fromUrl[1]));
-      if (d) {
-        state.components = d.components;
+      if (d && Array.isArray(d.components) && Array.isArray(d.wires)) {
+        state.components = d.components.filter(function (c) { return c && Parts.get(c.part); });
         state.wires = d.wires;
         state.seq = d.seq;
-        state.view = 'schematic';
-        state.autoLayout = true;
+        if (d.viewPos && d.laidOut) {
+          state.view = validView(d.view);
+          state.viewPos = { pictorial: d.viewPos.pictorial || {}, schematic: d.viewPos.schematic || {} };
+          state.laidOut = { pictorial: !!d.laidOut.pictorial, schematic: !!d.laidOut.schematic };
+        } else {
+          state.view = d.view || 'schematic';
+          state.viewPos = { pictorial: {}, schematic: {} };
+          state.laidOut = { pictorial: false, schematic: false };
+        }
         invalidate();
+        loadedAny = true;
         setHint('已从分享链接载入。');
       }
-    } else if (!load()) {
-      loadDemo();
     }
+    if (!loadedAny) {
+      if (load()) {
+        ensureViewLayout(state.view, !state.laidOut[state.view]);
+      } else {
+        loadDemo();
+      }
+    } else {
+      ensureViewLayout(state.view, !state.laidOut[state.view]);
+    }
+    prev = snapshot();
     renderViewBtns();
     render();
     renderInspector();
@@ -1020,20 +1183,25 @@
   }
 
   function fitView() {
-    var an = getAnalysis();
-    if (!an.ok || !state.components.length) return;
+    if (!state.components.length) return;
+    var bundle = getRouteBundle();
     var box = $('#canvas');
-    var LABEL_H = 36;            // 元件名画在元件下方，缩放适配时要把这段算进去，否则名字被切掉
+    if (!box.clientWidth || !box.clientHeight) return;
+    var LABEL_H = 36;
     var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     state.components.forEach(function (c) {
-      var b = Parts.bbox(c);
-      minX = Math.min(minX, c.x - b.w / 2); maxX = Math.max(maxX, c.x + b.w / 2);
-      minY = Math.min(minY, c.y - b.h / 2); maxY = Math.max(maxY, c.y + b.h / 2 + LABEL_H);
+      var b = Parts.bbox(c, state.view);
+      minX = Math.min(minX, b.x); maxX = Math.max(maxX, b.x + b.w);
+      minY = Math.min(minY, b.y); maxY = Math.max(maxY, b.y + b.h + LABEL_H);
+    });
+    bundle.segments.forEach(function (s) {
+      minX = Math.min(minX, s.x1, s.x2); maxX = Math.max(maxX, s.x1, s.x2);
+      minY = Math.min(minY, s.y1, s.y2); maxY = Math.max(maxY, s.y1, s.y2);
     });
     var w = maxX - minX, h = maxY - minY;
     if (w <= 0 || h <= 0) return;
-    var pad = 60;
-    ui.scale = Math.max(0.3, Math.min(2, Math.min((box.clientWidth - pad) / w, (box.clientHeight - pad) / h)));
+    var pad = 64;
+    ui.scale = Math.max(0.2, Math.min(2, Math.min((box.clientWidth - pad) / w, (box.clientHeight - pad) / h)));
     ui.tx = (box.clientWidth - w * ui.scale) / 2 - minX * ui.scale;
     ui.ty = (box.clientHeight - h * ui.scale) / 2 - minY * ui.scale;
     render();

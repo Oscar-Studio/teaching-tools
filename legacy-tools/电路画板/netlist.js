@@ -3,9 +3,6 @@
  *
  * 这里是整个工具的地基：连通关系不存储，靠 wires 推导（union-find）。
  * 电路图 / 实物图都只是同一份拓扑的两种投影，所以互转天然无损。
- *
- * 依据：GB/T 4728 把用途分为「电路图 / 接线图 / 功能图」，
- * 本工具的 schematic ≈ 电路图，pictorial ≈ 接线图。
  * ===================================================== */
 (function (global) {
   'use strict';
@@ -15,10 +12,9 @@
   function pinKey(c, p) { return c + ':' + p; }
 
   /* =====================================================
-   * 1. 推导网络（nets）—— 唯一的真理源
+   * 1. 推导网络（nets）
    * ===================================================== */
 
-  /** 简化并查集：key 是 '元件id:引脚id' */
   function makeDSU() {
     var parent = {};
     function find(k) {
@@ -35,14 +31,9 @@
     return { find: find, union: union, keys: function () { return Object.keys(parent); } };
   }
 
-  /**
-   * 由 wires 推导 nets。
-   * @returns {{nets:Array, netOf:Object}} nets 按最小成员键排序，id 稳定
-   */
   function computeNets(state) {
     var dsu = makeDSU();
 
-    // 先登记所有引脚，保证孤立引脚也有自己的 net
     state.components.forEach(function (c) {
       Parts.get(c.part).pins.forEach(function (p) { dsu.find(pinKey(c.id, p.id)); });
     });
@@ -55,7 +46,6 @@
       dsu.union(a, b);
     });
 
-    // 归组
     var groups = {};
     dsu.keys().forEach(function (k) {
       var r = dsu.find(k);
@@ -65,7 +55,7 @@
     var nets = Object.keys(groups).map(function (r) {
       var members = groups[r].slice().sort();
       return {
-        id: members[0],           // 用最小成员键当 id，保证同一电路每次结果一致
+        id: members[0],
         members: members,
         comps: uniq(members.map(function (k) { return k.split(':')[0]; }))
       };
@@ -79,7 +69,6 @@
       n.members.forEach(function (k) { netOf[k] = n; });
     });
 
-    // 每个 net 上挂了多少个元件引脚端（判断并联/悬空用）
     nets.forEach(function (n) {
       n.terminals = n.members.length;
       n.isDangling = n.terminals < 2;
@@ -94,23 +83,16 @@
     return out;
   }
 
-  /** 取元件某个引脚所属的 net（元件不存在时返回 null） */
   function netOfPin(state, netInfo, compId, pinId) {
     var n = netInfo.netOf[pinKey(compId, pinId)];
     return n || null;
   }
 
-  /** 元件两端所属的 net（两端式元件） */
   function compNets(state, netInfo, comp) {
     var def = Parts.get(comp.part);
-    if (def.twoTerminal) {
-      return [netOfPin(state, netInfo, comp.id, def.pins[0].id),
-              netOfPin(state, netInfo, comp.id, def.pins[1].id)];
-    }
     return def.pins.map(function (p) { return netOfPin(state, netInfo, comp.id, p.id); });
   }
 
-  /** 元件连接的两个不同 net（忽略短路情况） */
   function compEndpoints(state, netInfo, comp) {
     var ns = compNets(state, netInfo, comp).filter(Boolean);
     if (ns.length < 2) return null;
@@ -126,13 +108,219 @@
   }
 
   /* =====================================================
-   * 2. 串并联分解 —— 把网表压成"链 + 并联块"
+   * 2. 串并联结构归约（SP reduction）
    *
-   * 步骤：
-   *   a) 反复合并「度为 2 的中间节点」→ 得到串联超级元件
-   *   b) 在超级图上从电源两端 BFS 出一条主路径
-   *   c) 主路径上相邻两节点间若还有别的超级元件 → 并联支线
+   * 每个归约块记录 { kind, u, v, children?, comp?, pinU?, pinV?, comps }，
+   * u → v 表示块的方向（u 靠电源正极一侧，v 靠负极一侧）。
    * ===================================================== */
+
+  function pairKey(a, b) { return a < b ? a + '|' + b : b + '|' + a; }
+
+  function makeCompBlock(comp, netInfo) {
+    var def = Parts.get(comp.part);
+    if (!def.pins || def.pins.length < 2) return null;
+    var p0 = def.pins[0].id, p1 = def.pins[1].id;
+    var n0 = netOfPin(comp, netInfo, comp.id, p0);
+    var n1 = netOfPin(comp, netInfo, comp.id, p1);
+    if (!n0 || !n1 || n0.id === n1.id) return null;
+    return {
+      kind: 'comp', comp: comp.id, u: n0.id, v: n1.id,
+      pinU: p0, pinV: p1, comps: [comp.id]
+    };
+  }
+
+  /** 返回方向调整为 fromNet → toNet 的块副本 */
+  function orientBlock(b, fromNet, toNet) {
+    if (b.u === fromNet && b.v === toNet) return b;
+    var u = fromNet, v = toNet;
+    if (b.kind === 'comp') {
+      return {
+        kind: 'comp', comp: b.comp, u: u, v: v,
+        pinU: b.pinV, pinV: b.pinU, comps: [b.comp]
+      };
+    }
+    if (b.kind === 'series') {
+      var kids = [];
+      var rev = b.children.slice().reverse();
+      var cur = fromNet;
+      for (var i = 0; i < rev.length; i++) {
+        var nextNet = rev[i].u;
+        var ob = orientBlock(rev[i], cur, nextNet);
+        kids.push(ob);
+        cur = ob.v;
+      }
+      return { kind: 'series', u: fromNet, v: toNet, children: kids, comps: flatComps(kids) };
+    }
+    var pkids = b.children.map(function (ch) { return orientBlock(ch, fromNet, toNet); });
+    return { kind: 'parallel', u: fromNet, v: toNet, children: pkids, comps: flatComps(pkids) };
+  }
+
+  function flatComps(kids) {
+    var out = [];
+    kids.forEach(function (k) { out = out.concat(k.comps); });
+    return out;
+  }
+
+  function makeSeries(a, b) {
+    var kids = [];
+    [a, b].forEach(function (x) {
+      if (x.kind === 'series') kids = kids.concat(x.children);
+      else kids.push(x);
+    });
+    return {
+      kind: 'series', u: a.u, v: b.v, children: kids, comps: flatComps(kids)
+    };
+  }
+
+  function makeParallel(group, u, v) {
+    var kids = group.map(function (g) { return orientBlock(g, u, v); });
+    return { kind: 'parallel', u: u, v: v, children: kids, comps: flatComps(kids) };
+  }
+
+  function incidenceOf(blocks, S, T) {
+    var inc = {};
+    blocks.forEach(function (b) {
+      if (b.u !== b.v) {
+        (inc[b.u] = inc[b.u] || []).push(b);
+        (inc[b.v] = inc[b.v] || []).push(b);
+      }
+    });
+    Object.keys(inc).forEach(function (n) {
+      inc[n] = inc[n].filter(function (b, i, arr) { return arr.indexOf(b) === i; });
+    });
+    void S; void T;
+    return inc;
+  }
+
+  /** 在 blocks 上做一轮并联或串联归约；有改动返回新数组，否则返回 null */
+  function reduceOnce(blocks, S, T) {
+    // 并联归约：同一对端点（不分顺序）的块合成一组
+    var groups = {};
+    blocks.forEach(function (b) {
+      var k = pairKey(b.u, b.v);
+      (groups[k] = groups[k] || []).push(b);
+    });
+    var pKeys = Object.keys(groups).filter(function (k) { return groups[k].length > 1; });
+    if (pKeys.length) {
+      var pk = pKeys.sort()[0];
+      var grp = groups[pk];
+      var u = grp[0].u, v = grp[0].v;
+      if (u > v) { u = grp[0].v; v = grp[0].u; }
+      var merged = makeParallel(grp, u, v);
+      return blocks.filter(function (b) { return grp.indexOf(b) < 0; }).concat([merged]);
+    }
+
+    // 串联归约：非 S/T 中间节点只挂 2 个不同块，且合并后不会变成自环
+    var inc = incidenceOf(blocks, S, T);
+    var verts = Object.keys(inc).filter(function (n) { return n !== S && n !== T; }).sort();
+    for (var i = 0; i < verts.length; i++) {
+      var v = verts[i];
+      var list = inc[v];
+      if (list.length !== 2) continue;
+      var ba = list[0], bb = list[1];
+      var ua = ba.u === v ? ba.v : ba.u;
+      var ub = bb.u === v ? bb.v : bb.u;
+      if (ua === ub || ua === v || ub === v) continue;
+      var oa = orientBlock(ba, ua, v);
+      var ob = orientBlock(bb, v, ub);
+      var ms = makeSeries(oa, ob);
+      return blocks.filter(function (b) { return b !== ba && b !== bb; }).concat([ms]);
+    }
+    return null;
+  }
+
+  function reduceFully(blocks, S, T) {
+    var cur = blocks.slice(), guard = 0;
+    var next;
+    while ((next = reduceOnce(cur, S, T)) !== null && guard++ < 500) cur = next;
+    return cur;
+  }
+
+  /** 剪掉挂在非端点叶节点上的死胡同支路（其元件稍后走兜底网格） */
+  function pruneDanglingBlocks(blocks, S, T) {
+    var cur = blocks.slice(), removed = [];
+    var changed = true;
+    while (changed) {
+      changed = false;
+      var inc = incidenceOf(cur, S, T);
+      var leaf = Object.keys(inc).filter(function (n) {
+        return n !== S && n !== T && inc[n].length === 1;
+      })[0];
+      if (leaf !== undefined) {
+        var b = inc[leaf][0];
+        cur = cur.filter(function (x) { return x !== b; });
+        removed.push(b);
+        changed = true;
+      }
+    }
+    return { blocks: cur, removed: removed };
+  }
+
+  function countKind(node, kind) {
+    if (!node) return 0;
+    var n = node.kind === kind ? 1 : 0;
+    (node.children || []).forEach(function (c) { n += countKind(c, kind); });
+    return n;
+  }
+
+  function branchItems(parNode) {
+    return parNode.children.map(function (ch) {
+      return { comps: ch.comps.slice() };
+    });
+  }
+
+  /** 从 SP 树根生成 UI 状态栏用的 steps：连续纯串联子块并为一段，并联块独立一步 */
+  function stepsFromTree(root) {
+    if (!root) return [];
+    var out = [];
+    var seqKids = root.kind === 'series' ? root.children : [root];
+    var chain = null;
+    function flushChain() {
+      if (!chain) return;
+      out.push({ from: chain.u, to: chain.v, kind: 'series', items: [{ comps: chain.comps.slice() }] });
+      chain = null;
+    }
+    seqKids.forEach(function (b) {
+      if (b.kind === 'parallel') {
+        flushChain();
+        out.push({ from: b.u, to: b.v, kind: 'parallel', items: branchItems(b) });
+      } else if (!chain) {
+        chain = { u: b.u, v: b.v, comps: b.comps.slice() };
+      } else {
+        chain.v = b.v;
+        chain.comps = chain.comps.concat(b.comps);
+      }
+    });
+    flushChain();
+    return out;
+  }
+
+  /** 统计沿 u→v 纯串联叶子的元件顺序 */
+  function leafChain(node) {
+    if (node.kind === 'comp') return [node.comp];
+    if (node.kind === 'series') {
+      var out = [];
+      node.children.forEach(function (c) { out = out.concat(leafChain(c)); });
+      return out;
+    }
+    return node.comps.slice();
+  }
+
+  function hasPath(adj, from, to) {
+    if (from === to) return false;
+    var seen = {}, q = [from];
+    seen[from] = 1;
+    while (q.length) {
+      var cur = q.shift();
+      var edges = adj[cur] || [];
+      for (var i = 0; i < edges.length; i++) {
+        var nx = edges[i];
+        if (nx === to) return true;
+        if (!seen[nx]) { seen[nx] = 1; q.push(nx); }
+      }
+    }
+    return false;
+  }
 
   function analyze(state) {
     var netInfo = computeNets(state);
@@ -142,17 +330,22 @@
       nets: netInfo.nets,
       netInfo: netInfo,
       source: src,
-      nodes: [],          // 布局用：[netId]
-      steps: [],          // 布局用：[{netId, kind:'series'|'parallel', items:[superComp]}]
-      branches: null,     // 串并联信息，供 UI 展示
+      nodes: [],
+      steps: [],
+      branches: null,
       issues: [],
-      ok: false
+      ok: false,
+      closed: false,
+      S: null,
+      T: null,
+      spTree: null,
+      parallelCount: 0
     };
 
     result.issues = validate(state, netInfo);
 
     if (!src) {
-      result.issues.unshift({ level: 'warn', msg: '电路中没有电源（电池组），无法自动排布。' });
+      result.issues.unshift({ level: 'warn', msg: '电路中没有电源（电池组），无法按电源回路自动排布，已为你整齐摆放。' });
       return result;
     }
 
@@ -164,139 +357,59 @@
     var S = ep[0], T = ep[1];
     result.S = S; result.T = T;
 
-    // ---- a) 串联合并 ----
-    // 电源不进图：S/T 已由电源两端确定，电源那条边会把路径走成「只有一个电源」
-    var units = {};
-    state.components.forEach(function (c) {
-      if (src && c.id === src.id) return;
-      var e = compEndpoints(state, netInfo, c);
-      if (e) units['u_' + c.id] = { comps: [c.id], nets: e };
-    });
-
-    // netId -> [端点key...]，端点为 'u_xxx#0|1'
-    function endpointsOnNet(netId) {
-      var out = [];
-      Object.keys(units).forEach(function (uid) {
-        var u = units[uid];
-        u.nets.forEach(function (n, i) { if (n === netId) out.push({ uid: uid, idx: i }); });
-      });
-      return out;
-    }
-
-    var changed = true;
-    var guard = 0;
-    while (changed && guard++ < 200) {
-      changed = false;
-      for (var i = 0; i < netInfo.nets.length; i++) {
-        var nid = netInfo.nets[i].id;
-        if (nid === S || nid === T) continue;
-        var eps = endpointsOnNet(nid).filter(function (e) {
-          // 只合并仍"活着"的独立单元
-          return units[e.uid] && units[e.uid].comps.length;
-        });
-        if (eps.length !== 2) continue;
-        if (eps[0].uid === eps[1].uid) continue;    // 同一元件两端短路，不合并
-        var ua = units[eps[0].uid], ub = units[eps[1].uid];
-        if (ua.nets[0] === ub.nets[0] && ua.nets[1] === ub.nets[1]) {
-          // 两单元本来就并联在同一对节点上，不能串联合并
-          continue;
-        }
-        // 合并：ua 的非 nid 端 + ub 的非 nid 端
-        var na = ua.nets[1 - eps[0].idx];
-        var nb = ub.nets[1 - eps[1].idx];
-        if (na === nb) continue;
-
-        var merged = { comps: ua.comps.concat(ub.comps), nets: [na, nb] };
-        Object.keys(units).forEach(function (k) {
-          if (units[k] === ua || units[k] === ub) delete units[k];
-        });
-        units['u_' + merged.comps[0]] = merged;
-        changed = true;
-        break;
-      }
-    }
-
-    // ---- b) 超级图上找 S→T 路径 ----
     var adj = {};
-    Object.keys(units).forEach(function (uid) {
-      var u = units[uid];
-      if (u.nets[0] === u.nets[1]) return;
-      (adj[u.nets[0]] = adj[u.nets[0]] || []).push({ uid: uid, to: u.nets[1] });
-      (adj[u.nets[1]] = adj[u.nets[1]] || []).push({ uid: uid, to: u.nets[0] });
+    state.components.forEach(function (c) {
+      if (c.id === src.id) return;
+      var def = Parts.get(c.part);
+      if (!def.twoTerminal) return;
+      var e = compEndpoints(state, netInfo, c);
+      if (!e || e[0] === e[1]) return;
+      (adj[e[0]] = adj[e[0]] || []).push(e[1]);
+      (adj[e[1]] = adj[e[1]] || []).push(e[0]);
+    });
+    var closed = hasPath(adj, S, T);
+    result.closed = closed;
+    result.ok = closed;
+
+    if (!closed) {
+      result.issues.push({ level: 'warn', msg: '从电池正极到负极的回路尚未闭合，可先转换预览，补齐导线后再自动排布。' });
+    }
+
+    // 主电源之外的元件全部作为普通两端元件参与归约（含额外电池）
+    var blocks = [];
+    state.components.forEach(function (c) {
+      if (c.id === src.id) return;
+      var def = Parts.get(c.part);
+      if (!def.twoTerminal) return;
+      var b = makeCompBlock(c, netInfo);
+      if (b) blocks.push(b);
     });
 
-    var path = bfsPath(adj, S, T);
-
-    if (!path) {
-      result.issues.unshift({ level: 'error', msg: '从电池正极到负极没有通路（回路不闭合）。' });
-      result.steps = [];
-      return result;
+    // 交替归约与死胡同修剪：悬挂支路不阻塞主回路串联合并
+    var cur = blocks, guard = 0, prevSig = '';
+    while (guard++ < 50) {
+      cur = reduceFully(cur, S, T);
+      cur = pruneDanglingBlocks(cur, S, T).blocks;
+      var sig = cur.map(function (b) {
+        return pairKey(b.u, b.v) + '(' + b.comps.slice().sort().join(',') + ')';
+      }).sort().join(';');
+      if (sig === prevSig) break;
+      prevSig = sig;
     }
+    cur = reduceFully(cur, S, T);
 
-    // ---- c) 逐步构造 steps，检测并联支线 ----
-    var nodes = [S];
-    for (var s = 0; s < path.length; s++) {
-      var a = path[s].from, b = path[s].to;
-      var onPath = path[s].uid;
-      // 同一对节点之间的其它单元 = 并联
-      var parallels = Object.keys(units).filter(function (uid) {
-        if (uid === onPath) return false;
-        var n = units[uid].nets;
-        return (n[0] === a && n[1] === b) || (n[0] === b && n[1] === a);
-      });
-      var items = [units[onPath]].concat(parallels.map(function (k) { return units[k]; }));
-      // 并联行排序：普通元件在前，电表（电压表）画在最外层
-      items = items.slice().sort(function (x, y) {
-        var mx = rankMeter(x.comps, state), my = rankMeter(y.comps, state);
-        return mx - my;
-      });
-      result.steps.push({
-        from: a, to: b,
-        kind: items.length > 1 ? 'parallel' : 'series',
-        items: items
-      });
-      nodes.push(b);
-    }
+    var mainCandidates = cur.filter(function (b) {
+      return (b.u === S && b.v === T) || (b.u === T && b.v === S);
+    }).sort(function (a, b) { return b.comps.length - a.comps.length; });
 
-    result.nodes = nodes;
-    result.units = units;
-    result.ok = true;
+    var root = mainCandidates.length ? orientBlock(mainCandidates[0], S, T) : null;
+    result.spTree = root;
+    result.parallelCount = countKind(root, 'parallel');
+    result.steps = stepsFromTree(root);
+    result.branches = { parallelCount: result.parallelCount };
+    result.nodes = [S].concat(root ? [root.v] : []);
+    void leafChain;
     return result;
-  }
-
-  function rankMeter(comps, state) {
-    for (var i = 0; i < comps.length; i++) {
-      var c = state.components.filter(function (x) { return x.id === comps[i]; })[0];
-      if (c && Parts.get(c.part).parallel) return 1;   // 电压表排最后
-    }
-    return 0;
-  }
-
-  function bfsPath(adj, from, to) {
-    if (from === to) return [];
-    var prev = {}, seen = {}, q = [from];
-    seen[from] = 1;
-    while (q.length) {
-      var cur = q.shift();
-      var edges = adj[cur] || [];
-      for (var i = 0; i < edges.length; i++) {
-        var e = edges[i];
-        if (seen[e.to]) continue;
-        seen[e.to] = 1;
-        prev[e.to] = { from: cur, uid: e.uid };
-        if (e.to === to) {
-          var path = [], node = to;
-          while (node !== from) {
-            var p = prev[node];
-            path.unshift({ from: p.from, to: node, uid: p.uid });
-            node = p.from;
-          }
-          return path;
-        }
-        q.push(e.to);
-      }
-    }
-    return null;
   }
 
   /* =====================================================
@@ -308,7 +421,6 @@
     var defs = {};
     state.components.forEach(function (c) { defs[c.id] = c; });
 
-    // 3.1 悬空引脚
     netInfo.nets.forEach(function (n) {
       if (n.terminals === 1) {
         var k = n.members[0].split(':');
@@ -318,7 +430,6 @@
       }
     });
 
-    // 3.2 元件自身短路
     state.components.forEach(function (c) {
       var def = Parts.get(c.part);
       if (!def.twoTerminal) return;
@@ -329,13 +440,11 @@
       }
     });
 
-    // 3.3 电表接法
     state.components.forEach(function (c) {
       var def = Parts.get(c.part);
       var e = compEndpoints(state, netInfo, c);
       if (!e) return;
 
-      // 与它并联的元件数量
       var parallels = 0;
       state.components.forEach(function (o) {
         if (o.id === c.id) return;
@@ -350,7 +459,6 @@
       if (def.parallel && parallels === 0) {
         issues.push({ level: 'error', msg: '电压表必须并联使用（接在被测元件两端），现在是串联。' });
       }
-      // 电压表直接并在电源两端 = 短路
       if (def.parallel) {
         var src = findSource(state);
         if (src) {
@@ -362,20 +470,15 @@
       }
     });
 
-    // 3.4 元件太少 / 没有用电器
     if (state.components.length < 2) {
       issues.push({ level: 'warn', msg: '元件太少，还不是一个完整电路。' });
     }
 
-    // 去重
     var seen = {}, out = [];
     issues.forEach(function (i) { if (!seen[i.msg]) { seen[i.msg] = 1; out.push(i); } });
     return out;
   }
 
-  /* =====================================================
-   * 导出
-   * ===================================================== */
   global.CircuitNet = {
     pinKey: pinKey,
     computeNets: computeNets,
@@ -384,6 +487,8 @@
     netOfPin: netOfPin,
     findSource: findSource,
     analyze: analyze,
-    validate: validate
+    validate: validate,
+    leafChain: leafChain,
+    orientBlock: orientBlock
   };
 })(window);

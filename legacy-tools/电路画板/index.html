@@ -23,21 +23,27 @@
     <style>
         :root {
             --wire: #1c1f24;
-            --wire-soft: rgba(28, 31, 36, .28);
+            --wire-soft: rgba(28, 31, 36, .14);
+            --wire-red: #e53935;
+            --wire-pos: var(--wire-red);
+            --wire-neg: var(--wire-red);
+            --wire-mid: var(--wire-red);
+            --post-pos: #e53935;
+            --post-neg: #64748b;
+            --post-plain: #94a3b8;
             --panel: var(--surface-soft);
+            --text: var(--ink);
+            --text-2: var(--body);
+            --text-3: var(--muted);
+            --border: var(--hairline);
             --sel: #2f81f7;
-            /* 导线按节点电位着色。负极那根原本写死近黑，深色底下等于消失，
-               这里做成变量，深色主题换成看得见的浅灰蓝 */
-            --wire-pos: #e04a4a;
-            --wire-neg: #2b2f36;
-            --wire-mid: #6b7280;
         }
 
         [data-theme="dark"] {
             --wire: #e6e6e3;
-            --wire-soft: rgba(230, 230, 227, .26);
-            --wire-neg: #aab2bd;
-            --wire-mid: #8b929e;
+            --wire-soft: rgba(230, 230, 227, .12);
+            --post-neg: #cbd5e1;
+            --post-plain: #a8b2c1;
         }
 
         * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -155,8 +161,10 @@
 
         /* 线色走 --wc 变量而不是内联 stroke：内联样式优先级高于类规则，
            会把下面 .wire.sel 的选中高亮盖掉，选中时看起来就没反应 */
-        .wire { fill: none; stroke: var(--wc, var(--wire)); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
-        .wire.sel { stroke: var(--sel); stroke-width: 3.6; }
+        .wire { fill: none; stroke: var(--wc, var(--wire-red)); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+        .wire.sel, .wire-sel-overlay { stroke: var(--sel); stroke-width: 3.6; }
+        .wire-sel-overlay { fill: none; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+        .junction-dot { fill: var(--wc, var(--wire-red)); stroke: none; pointer-events: none; }
 
         /* 导线命中区：透明粗描边，比可见线宽 12px，好点中 */
         .wire-hit { fill: none; stroke: transparent; stroke-width: 14; pointer-events: stroke; cursor: pointer; }
@@ -167,7 +175,7 @@
         .comp.sel .hit { fill: none; stroke: var(--sel); stroke-width: 2; stroke-dasharray: 5 4; }
         .comp .art { pointer-events: none; }
         .sym-text { fill: var(--wire); }
-        .comp-label { font-size: 10px; fill: var(--text-3); pointer-events: none; }
+        .comp-label { font-size: 12px; fill: var(--text-2); font-weight: 500; pointer-events: none; }
         .ghost-schematic .comp-label { display: none; }
 
         .pin-hit { fill: transparent; stroke: none; cursor: crosshair; }

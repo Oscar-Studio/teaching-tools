@@ -1,12 +1,9 @@
 /* =====================================================
- * 电路画板 — 自动布局
+ * 电路画板 — 自动布局与协同走线
  *
- * 两个方向共用同一份拓扑：
- *   layoutSchematic  实物图 → 规范电路图（教材排法：主回路矩形 + 并联支路对齐）
- *   layoutPictorial  电路图 → 实物图（元件散放 + 红黑导线）
- *
- * 布局只产出「元件坐标 + 折线走线」，不产生也不修改 wires ——
- * wires 是用户意图，布局只是它的一种画法。
+ * 实物图与电路图共用同一份拓扑与 SP 结构树，各自计算坐标；
+ * 走线按电气网络（net）协同：同网优先共用干路和汇流排，异网避免交叉，
+ * 避不开的交叉用半圆拱桥跨线区分。
  * ===================================================== */
 (function (global) {
   'use strict';
@@ -14,305 +11,284 @@
   var Parts = global.CircuitParts;
   var Net = global.CircuitNet;
   var PIN = Parts.PIN_DX;      // 32
-  var M = Parts.M;
+  var WIRE_COLOR = 'var(--wire-red)';
+  var WIRE_HEX = '#e53935';
+  var PAD = 48;
 
-  var ROW_GAP = 84;            // 并联支行间距
-  var STEP_GAP = 96;           // 相邻串联单元间距
-  var JUNC = 26;               // 并联汇流点距引脚的距离
-  var BATT_GAP = 64;           // 电源与电路主体的垂直间距
-  var PAD = 48;                // 画布留白
+  var CFG = {
+    schematic: { slotW: 124, stageGap: 64, rowGap: 132, junc: 42, clear: 14, railInset: 56, fillet: 3 },
+    pictorial: { slotW: 224, stageGap: 92, rowGap: 220, junc: 72, clear: 20, railInset: 84, fillet: 18 }
+  };
 
-  /* =====================================================
-   * 电路图布局
-   * ===================================================== */
-
-  /**
-   * @returns {{positions:Object, width:number, height:number}|null}
-   */
-  function layoutSchematic(state, an) {
-    if (!an.ok || !an.steps.length) return null;
-    unitCache = {};                 // 每次重排都重算，避免脏缓存
-
-    var steps = an.steps;
-
-    // ---- 1. 量出每个 step 的宽度 ----
-    var maxRows = 1;
-    steps.forEach(function (s) { maxRows = Math.max(maxRows, s.items.length); });
-
-    var widths = steps.map(function (s) {
-      // step 内部宽度 = 最宽的一个串联单元 + 汇流点
-      var inner = 0;
-      s.items.forEach(function (it) { inner = Math.max(inner, unitWidth(it, state)); });
-      return inner + (s.items.length > 1 ? JUNC * 2 : 0);
-    });
-
-    // ---- 2. 水平推进 ----
-    var x = 0;
-    var geo = steps.map(function (s, i) {
-      var w = widths[i];
-      var xLeft = x;
-      var xRight = x + w;
-      x = xRight + STEP_GAP;
-      return { xLeft: xLeft, xRight: xRight, cx: (xLeft + xRight) / 2, width: w };
-    });
-    var totalW = geo[geo.length - 1].xRight;
-
-    // ---- 3. 电源放在底部居中，竖放（GB 4728.1 §4.5.2 允许旋转）----
-    var yBottomRow = (maxRows - 1) * ROW_GAP;
-    var battCx = totalW / 2;
-    var battCy = yBottomRow + BATT_GAP + PIN;
-
-    var positions = {};
-
-    // ---- 4. 摆放每个 step ----
-    // 注意这里不再产出走线：走线改由 routeWire() 按每根 state.wires 单独算，
-    // 这样导线才和用户连的那一根一一对应（可选中、可删除），也能各自绕开元件。
-    steps.forEach(function (s, i) {
-      var g = geo[i];
-      s.items.forEach(function (it, row) {
-        var y = row * ROW_GAP;
-        var sub = seriesOffsets(it, state);
-        sub.cx.forEach(function (dx, k) {
-          var compId = it.comps[k];
-          // 电源自己单独摆，不跟着串联单元走
-          if (isSourceComp(compId, state)) return;
-          positions[compId] = { x: g.cx + dx, y: y, rot: 0 };
-        });
+  function measureBlock(b, cfg) {
+    if (!b) return { w: 0, rows: 1 };
+    if (b.kind === 'comp') return { w: cfg.slotW, rows: 1 };
+    if (b.kind === 'series') {
+      var w = 0, rows = 1;
+      b.children.forEach(function (ch, i) {
+        var m = measureBlock(ch, cfg);
+        w += m.w + (i ? cfg.stageGap : 0);
+        rows = Math.max(rows, m.rows);
       });
+      return { w: w, rows: rows };
+    }
+    var mw = 0, pr = 0;
+    b.children.forEach(function (ch) {
+      var m = measureBlock(ch, cfg);
+      mw = Math.max(mw, m.w);
+      pr += m.rows;
     });
+    return { w: mw + cfg.junc * 2, rows: Math.max(1, pr) };
+  }
 
-    // ---- 5. 电源 ----
-    if (an.source) {
-      positions[an.source.id] = { x: battCx, y: battCy, rot: 90 };
+  function placeInSpan(b, xL, xR, yTop, cfg, ctx) {
+    if (!b) return;
+    if (b.kind === 'comp') {
+      var inst = ctx.byId[b.comp];
+      var def = Parts.get(inst.part);
+      var pids = def.pins.map(function (p) { return p.id; });
+      // pinU 放在左侧（朝上游电源正极）：默认 a 在左，若 pinU 是 b 就旋转 180°
+      var rot = b.pinU === pids[1] ? 180 : 0;
+      ctx.positions[b.comp] = { x: Math.round((xL + xR) / 2), y: Math.round(yTop), rot: rot };
+      return;
     }
-
-    // ---- 6. 归一化到正坐标 ----
-    var shift = { x: PAD + PAD, y: PAD + PAD };
-    Object.keys(positions).forEach(function (id) {
-      positions[id].x += shift.x;
-      positions[id].y += shift.y;
-    });
-
-    var maxX = battCx + shift.x + PIN;
-    var maxY = battCy + shift.y + PIN;
-
-    return {
-      positions: positions,
-      width: maxX + PAD,
-      height: maxY + PAD
-    };
-  }
-
-  function isSourceComp(id, state) {
-    var c = state.components.filter(function (x) { return x.id === id; })[0];
-    return c && Parts.get(c.part).category === 'source';
-  }
-
-  /** 一个串联单元里各元件的横向偏移 + 整体引脚位置 */
-  var unitCache = {};
-  function seriesOffsets(unit, state) {
-    if (unitCache[unitKey(unit)]) return unitCache[unitKey(unit)];
-
-    var n = unit.comps.length;
-    var comps = unit.comps.map(function (id) {
-      return state.components.filter(function (x) { return x.id === id; })[0];
-    }).filter(Boolean);
-
-    if (comps.length === 0) {
-      return { cx: [0], pinL: 0, pinR: 0 };
-    }
-
-    // 单个元件：整体就是一个
-    if (comps.length === 1) {
-      var r = { cx: [0], pinL: -PIN, pinR: PIN, len: comps.length };
-      unitCache[unitKey(unit)] = r;
-      return r;
-    }
-
-    // 多个串联元件：依次排开
-    var cx = [], cur = 0;
-    for (var i = 0; i < comps.length; i++) {
-      if (i > 0) cur += STEP_GAP;
-      cx.push(cur);
-      cur += PIN;
-    }
-    // 偏移量要以「整个单元的中心」为原点：调用方是把它加到 step 盒子的中心 g.cx 上，
-    // 而 g.cx 是 (xLeft+xRight)/2。若沿用以首件为原点的偏移，多元件单元会整体右移半个单元，
-    // 末件戳出 xRight，unitWidth 量出来的盒子宽度也跟着少算半个单元 —— 单元之间就不够分了。
-    var half = (cx[cx.length - 1] - cx[0]) / 2;
-    cx = cx.map(function (v) { return v - half; });
-    var pinL = cx[0] - PIN;
-    var pinR = cx[cx.length - 1] + PIN;
-    var res = { cx: cx, pinL: pinL, pinR: pinR, len: comps.length };
-    unitCache[unitKey(unit)] = res;
-    return res;
-  }
-
-  function unitKey(unit) {
-    return unit.comps.slice().sort().join('|');
-  }
-
-  function unitWidth(unit, state) {
-    var o = seriesOffsets(unit, state);
-    return (o.pinR - o.pinL);
-  }
-
-  /* =====================================================
-   * 实物图布局
-   *
-   * 实物图不用整齐的矩形主回路，而是把元件散放在面板上，
-   * 导线按「节点电位」上色：接电池正极的红、负极的黑。
-   * 这既是真实实验的接线习惯，也顺带教了极性。
-   * ===================================================== */
-
-  function layoutPictorial(state, an) {
-    var src = an.source;
-
-    // 按拓扑顺序摆，电源放在链条起点 —— 实物图里"挨着的元件才是接在一起的"
-    var order = [];
-    if (an.ok) {
-      an.steps.forEach(function (s) {
-        s.items.forEach(function (it) { order = order.concat(it.comps); });
+    if (b.kind === 'series') {
+      var ms = b.children.map(function (ch) { return measureBlock(ch, cfg); });
+      var total = 0;
+      ms.forEach(function (m, i) { total += m.w + (i ? cfg.stageGap : 0); });
+      var cur = xL + Math.max(0, (xR - xL - total) / 2);
+      b.children.forEach(function (ch, i) {
+        placeInSpan(ch, cur, cur + ms[i].w, yTop, cfg, ctx);
+        cur += ms[i].w + cfg.stageGap;
       });
+      return;
     }
+    // parallel：支路上下对齐到同一对左右汇流排
+    var rowCursor = 0;
+    b.children.forEach(function (ch) {
+      var cm = measureBlock(ch, cfg);
+      var chY = yTop + rowCursor * cfg.rowGap;
+      placeInSpan(ch, xL + cfg.junc, xR - cfg.junc, chY, cfg, ctx);
+      rowCursor += cm.rows;
+    });
+    var yEnd = yTop + (rowCursor - 1) * cfg.rowGap;
+    if (rowCursor > 1) {
+      ctx.buses.push({ netId: b.u, x1: xL, y1: yTop, x2: xL, y2: yEnd });
+      ctx.buses.push({ netId: b.v, x1: xR, y1: yTop, x2: xR, y2: yEnd });
+    }
+  }
+
+  function pinNetId(netInfo, compId, pinId) {
+    var n = netInfo.netOf[Net.pinKey(compId, pinId)];
+    return n ? n.id : null;
+  }
+
+  function addOuterBuses(state, an, positions, cfg, xLeft, xRight, yTop, yBottom, battCy, outerLoop) {
+    if (!an || an.S == null || an.T == null) return [];
+    var netInfo = an.netInfo;
+    var sPinsX = [], tPinsX = [];
     state.components.forEach(function (c) {
-      if (order.indexOf(c.id) < 0) order.push(c.id);
+      var p = positions[c.id] || c;
+      var inst = { part: c.part, x: p.x, y: p.y, rot: p.rot || 0 };
+      Parts.get(c.part).pins.forEach(function (pin) {
+        var pp = Parts.pinPos(inst, pin.id);
+        if (Math.abs(pp.y - yTop) < 1) {
+          var nid = pinNetId(netInfo, c.id, pin.id);
+          if (nid === an.S) sPinsX.push(pp.x);
+          if (nid === an.T) tPinsX.push(pp.x);
+        }
+      });
     });
-    var srcId = src ? src.id : null;
-    if (srcId) order = [srcId].concat(order.filter(function (id) { return id !== srcId; }));
+    var buses = [
+      { netId: an.S, x1: xLeft, y1: yTop, x2: xLeft, y2: battCy - 20 }
+    ];
+    if (sPinsX.length) {
+      buses.push({ netId: an.S, x1: xLeft, y1: yTop, x2: Math.min.apply(null, sPinsX), y2: yTop });
+    }
+    if (outerLoop) {
+      buses.push({ netId: an.T, x1: xRight, y1: yTop, x2: xRight, y2: yBottom });
+      buses.push({ netId: an.T, x1: xLeft, y1: yBottom, x2: xRight, y2: yBottom });
+      if (tPinsX.length) {
+        buses.push({ netId: an.T, x1: Math.max.apply(null, tPinsX), y1: yTop, x2: xRight, y2: yTop });
+      }
+    } else if (tPinsX.length) {
+      // 实物图底部留一条清晰的负极回线通道
+      buses.push({ netId: an.T, x1: xLeft, y1: yBottom, x2: Math.max.apply(null, tPinsX), y2: yBottom });
+    }
+    return buses;
+  }
 
-    var n = order.length;
-    if (!n) return null;
+  function boundsOfPositions(state, positions, extraY) {
+    var maxX = 0, maxY = 0;
+    state.components.forEach(function (c) {
+      var p = positions[c.id] || c;
+      var b = Parts.bbox({ part: c.part, x: p.x, y: p.y, rot: p.rot || 0 });
+      maxX = Math.max(maxX, b.x + b.w);
+      maxY = Math.max(maxY, b.y + b.h + 24);
+    });
+    return { width: Math.max(560, maxX + PAD + 30), height: Math.max(420, maxY + PAD + (extraY || 0)) };
+  }
 
-    var CW = 210, CH = 190;                      // 网格间距，大于最大元件尺寸，避免重叠
-    var COLS = Math.max(2, Math.min(3, Math.ceil(Math.sqrt(n))));
+  function layoutStructured(state, an, view) {
+    if (!state.components.length) return { positions: {}, buses: [], width: 560, height: 420 };
+    var cfg = CFG[view];
+    var positions = {}, buses = [];
+    var byId = {};
+    state.components.forEach(function (c) { byId[c.id] = c; });
+    var ctx = { positions: positions, buses: buses, byId: byId };
 
-    var positions = {};
-    order.forEach(function (id, i) {
-      var row = Math.floor(i / COLS);
-      var k = i % COLS;
-      var col = (row % 2 === 0) ? k : (COLS - 1 - k);   // 蛇形：奇数行从右往左回折
-      var off = ((i * 37) % 5) - 2;                   // 稳定的小偏移，避免太死板
+    var xLeft = PAD + 84, xRight = PAD + 640, yTop = PAD + 64, yBottom = PAD + 380, battCy = PAD + 220;
+    var root = an && an.spTree;
+
+    if (root && an.source) {
+      var rm = measureBlock(root, cfg);
+      var rootW = Math.max(rm.w, cfg.slotW + 80);
+      var x0 = xLeft + cfg.railInset;
+      var x1 = x0 + rootW;
+      xRight = x1 + cfg.railInset;
+      yTop = PAD + 64;
+      var minLoopH = view === 'schematic' ? 260 : 340;
+      var loopH = Math.max(minLoopH, (rm.rows - 1) * cfg.rowGap + (view === 'schematic' ? 130 : 180));
+      yBottom = yTop + loopH;
+      battCy = yTop + loopH / 2;
+      positions[an.source.id] = { x: Math.round(xLeft), y: Math.round(battCy), rot: 90 };
+      placeInSpan(root, x0, x1, yTop, cfg, ctx);
+      buses = buses.concat(addOuterBuses(state, an, positions, cfg, xLeft, xRight, yTop, yBottom, battCy, view === 'schematic'));
+    } else if (an && an.source) {
+      // 回路未闭合但有主电源：电源仍放在左侧基准位，其余元件整齐排开
+      positions[an.source.id] = { x: Math.round(xLeft), y: Math.round(yTop + 110), rot: 90 };
+      yBottom = yTop + 250;
+    }
+
+    var placed = {};
+    Object.keys(positions).forEach(function (k) { placed[k] = true; });
+
+    // 剩余元件按共享节点的连通簇聚成一组，放进主回路下方的兜底网格
+    var netInfo = an ? an.netInfo : Net.computeNets(state);
+    var compNetMap = {};
+    state.components.forEach(function (c) {
+      if (placed[c.id]) return;
+      compNetMap[c.id] = {};
+      Parts.get(c.part).pins.forEach(function (pin) {
+        var nid = pinNetId(netInfo, c.id, pin.id);
+        if (nid) compNetMap[c.id][nid] = true;
+      });
+    });
+    var remIds = Object.keys(compNetMap);
+    var mainNets = {};
+    Object.keys(positions).forEach(function (id) {
+      var c = byId[id];
+      if (!c) return;
+      Parts.get(c.part).pins.forEach(function (pin) {
+        var nid = pinNetId(netInfo, id, pin.id);
+        if (nid) mainNets[nid] = true;
+      });
+    });
+    remIds.sort(function (a, b) {
+      var na = Object.keys(compNetMap[a]).some(function (n) { return mainNets[n]; }) ? 0 : 1;
+      var nb = Object.keys(compNetMap[b]).some(function (n) { return mainNets[n]; }) ? 0 : 1;
+      return na - nb || a.localeCompare(b);
+    });
+
+    var ordered = [], pool = remIds.slice();
+    while (pool.length) {
+      var seed = pool.shift();
+      var cluster = [seed], q = [seed], local = {};
+      local[seed] = true;
+      while (q.length) {
+        var cur = q.shift(), cn = compNetMap[cur] || {};
+        pool.slice().forEach(function (other) {
+          if (local[other]) return;
+          var on = compNetMap[other] || {};
+          if (Object.keys(cn).some(function (k) { return on[k]; })) {
+            local[other] = true; cluster.push(other); q.push(other);
+          }
+        });
+        pool = pool.filter(function (x) { return !local[x]; });
+      }
+      ordered = ordered.concat(cluster);
+    }
+
+    var cols = 4;
+    var pitchX = view === 'schematic' ? 196 : 248;
+    var pitchY = view === 'schematic' ? 138 : 210;
+    var startX = root && an && an.source ? xLeft + 30 : xLeft + 40;
+    var startY = root ? yBottom + 150 : yBottom + 70;
+    ordered.forEach(function (id, i) {
+      var row = Math.floor(i / cols), col = i % cols;
       positions[id] = {
-        x: PAD + 130 + col * CW + off * 6,
-        y: PAD + 120 + row * CH + off * 9,
+        x: Math.round(startX + col * pitchX),
+        y: Math.round(startY + row * pitchY),
         rot: 0
       };
     });
 
-    // 走线不在这里产出：和电路图一样，交给 routeWire() 按每根 state.wires 单独绕，
-    // 保证「画出来的这根线」就是「用户连的那一根」。
-    var maxX = PAD, maxY = PAD;
-    state.components.forEach(function (c) {
-      var sz = Parts.get(c.part).size;
-      var p = positions[c.id];
-      if (!p) return;
-      maxX = Math.max(maxX, p.x + sz.w / 2);
-      maxY = Math.max(maxY, p.y + sz.h / 2);
-    });
-
-    return {
-      positions: positions,
-      width: maxX + PAD,
-      height: maxY + PAD
-    };
+    var bnds = boundsOfPositions(state, positions, 0);
+    return { positions: positions, buses: buses, width: bnds.width, height: bnds.height };
   }
 
-  /** 返回的是 CSS 变量名而不是色值：负极那根线写死近黑的话，
-   *  深色主题下整根线都看不见，必须让配色跟着主题走。 */
-  function wireColor(net, posNet, negNet) {
-    if (!net) return 'var(--wire)';
-    if (net.id === posNet) return 'var(--wire-pos)';     // 红
-    if (net.id === negNet) return 'var(--wire-neg)';     // 黑
-    return 'var(--wire-mid)';                             // 其它节点中性灰
+  function layoutSchematic(state, an) {
+    return layoutStructured(state, an, 'schematic');
+  }
+
+  function layoutPictorial(state, an) {
+    return layoutStructured(state, an, 'pictorial');
   }
 
   /* =====================================================
-   * 正交走线：绕开元件，别被元件压住
-   *
-   * 电路图要的是教科书那种直角折线，实物图也需要「绕过去」而不是直穿过去，
-   * 所以两种视图共用这一套走线，差别只在拐角圆角的大小。
-   *
-   * 算法是候选集打分，不是完整搜索（一维通道足够用了）：
-   *   L 形 2 种 + 中点 Z 形 2 种 + 贴着每个障碍物外沿的绕行通道，
-   *   再按「压到几个元件 → 总长 → 弯折数」排序取最优。
-   *
-   * 只避让元件，不避让别的导线 —— 电路图里导线交叉本来就正常，
-   * 两条线共享一段反而正好读作「一个接线柱在分叉」。
+   * 基础几何与障碍
    * ===================================================== */
 
-  var CLEAR = 14;          // 导线与元件外接盒之间保留的净空
+  var CLEAR = 14;
 
-  /** 元件外接盒外扩 CLEAR，作为走线障碍 */
-  function obstaclesOf(state) {
+  function obstaclesOf(state, clear, view) {
+    var cl = clear == null ? CLEAR : clear;
     return state.components.map(function (c) {
-      var b = Parts.bbox(c);
+      var b = Parts.bbox(c, view);
       return {
         id: c.id,
-        x: b.x - CLEAR, y: b.y - CLEAR,
-        w: b.w + CLEAR * 2, h: b.h + CLEAR * 2
+        x: b.x - cl, y: b.y - cl,
+        w: b.w + cl * 2, h: b.h + cl * 2
       };
     });
   }
 
-  /**
-   * 引脚朝外引出一小段，落到外接盒外扩 CLEAR 之后。
-   *
-   * 走线从两个 stub 之间起算、终点落在 stub 上，两端元件因此可以继续留在障碍集里。
-   * 不这么做的话，一根线可以横穿自己元件的机身：电流表 b 脚出来的线往左画过表盘再拐弯，
-   * 看上去就像接在了 a 脚上（「两根线接在同一个接线柱」）。
-   */
-  function stub(inst, pinId) {
+  function stub(inst, pinId, clear, view) {
     var p = Parts.pinPos(inst, pinId);
-    var dx = p.x - inst.x, dy = p.y - inst.y;
-    var len = Math.sqrt(dx * dx + dy * dy) || 1;
-    dx /= len; dy /= len;
-    var b = Parts.bbox(inst);
-    var t = Infinity;                      // 沿 (dx,dy) 走出外接盒要走出多远
-    if (dx > 1e-6) t = Math.min(t, (b.x + b.w - p.x) / dx);
-    if (dx < -1e-6) t = Math.min(t, (b.x - p.x) / dx);
-    if (dy > 1e-6) t = Math.min(t, (b.y + b.h - p.y) / dy);
-    if (dy < -1e-6) t = Math.min(t, (b.y - p.y) / dy);
-    t = (isFinite(t) && t > 0 ? t : 0) + CLEAR + 4;
-    return { x: p.x + dx * t, y: p.y + dy * t };
+    var d = Parts.pinDir(inst, pinId);
+    var cl = clear == null ? CLEAR : clear;
+    var b = Parts.bbox(inst, view);
+    var t = 0;
+    if (d.x > 0) t = b.x + b.w - p.x;
+    else if (d.x < 0) t = p.x - b.x;
+    else if (d.y > 0) t = b.y + b.h - p.y;
+    else if (d.y < 0) t = p.y - b.y;
+    t = Math.max(0, t) + cl + 4;
+    return { x: Math.round((p.x + d.x * t) * 100) / 100, y: Math.round((p.y + d.y * t) * 100) / 100 };
   }
 
-  /** 轴对齐线段是否穿过矩形内部（压边不算，给贴边走线留余地） */
   function segHits(a, b, r) {
-    if (Math.abs(a.y - b.y) < 0.5) {
+    if (Math.abs(a.y - b.y) < 0.5 && Math.abs(b.y - a.y) < 0.5) {
+      if (Math.abs(a.x - b.x) < 0.01) return false;
       if (a.y <= r.y + 0.5 || a.y >= r.y + r.h - 0.5) return false;
       var x0 = Math.min(a.x, b.x), x1 = Math.max(a.x, b.x);
       return x1 > r.x + 0.5 && x0 < r.x + r.w - 0.5;
     }
-    var x0 = Math.min(a.y, b.y), y0 = Math.max(a.y, b.y);
-    if (a.x <= r.x + 0.5 || a.x >= r.x + r.w - 0.5) return false;
-    return y0 > r.y + 0.5 && x0 < r.y + r.h - 0.5;
-  }
-
-  function polyHits(pts, obstacles) {
-    var n = 0;
-    for (var i = 0; i < pts.length - 1; i++) {
-      for (var k = 0; k < obstacles.length; k++) {
-        if (segHits(pts[i], pts[i + 1], obstacles[k])) { n++; break; }
-      }
+    if (Math.abs(a.x - b.x) < 0.5) {
+      if (a.x <= r.x + 0.5 || a.x >= r.x + r.w - 0.5) return false;
+      var y0 = Math.min(a.y, b.y), y1 = Math.max(a.y, b.y);
+      return y1 > r.y + 0.5 && y0 < r.y + r.h - 0.5;
     }
-    return n;
+    return true;
   }
 
-  function polyLen(pts) {
-    var s = 0;
-    for (var i = 0; i < pts.length - 1; i++) {
-      s += Math.abs(pts[i + 1].x - pts[i].x) + Math.abs(pts[i + 1].y - pts[i].y);
-    }
-    return s;
-  }
-
-  /** 去掉重复点与共线中间点 */
   function tidy(pts) {
     var out = [];
     pts.forEach(function (p) {
       var last = out[out.length - 1];
-      if (!last || Math.abs(last.x - p.x) > 0.5 || Math.abs(last.y - p.y) > 0.5) out.push(p);
+      if (!last || Math.abs(last.x - p.x) > 0.5 || Math.abs(last.y - p.y) > 0.5) {
+        out.push({ x: Math.round(p.x * 100) / 100, y: Math.round(p.y * 100) / 100 });
+      }
     });
     for (var i = 1; i < out.length - 1;) {
       var a = out[i - 1], b = out[i], c = out[i + 1];
@@ -323,52 +299,456 @@
     return out;
   }
 
-  /**
-   * @param p0,p1 {{x,y}} 两端引脚位置
-   * @param obstacles 障碍盒数组（调用方需先把两端元件自己剔掉，否则引脚落在自己盒内）
-   * @returns {Array<{x,y}>} 首点 p0、末点 p1 的正交折线
-   */
+  /* ---------- 线段关系工具 ---------- */
+
+  function isHoriz(a, b) { return Math.abs(a.y - b.y) < 0.5; }
+
+  /** 两轴对齐共线线段的交集长度 */
+  function overlapLen(a, b, c, d) {
+    if (isHoriz(a, b) && isHoriz(c, d)) {
+      if (Math.abs(a.y - c.y) > 1) return 0;
+      return Math.max(0, Math.min(b.x, d.x) - Math.max(a.x, c.x));
+    }
+    if (!isHoriz(a, b) && !isHoriz(c, d)) {
+      if (Math.abs(a.x - c.x) > 1) return 0;
+      return Math.max(0, Math.min(b.y, d.y) - Math.max(a.y, c.y));
+    }
+    return 0;
+  }
+
+  /** 严格内部垂直交叉点（端点相接不算交叉） */
+  function crossPoint(a, b, c, d) {
+    var hA = isHoriz(a, b), hC = isHoriz(c, d);
+    if (hA === hC) return null;
+    var h0 = hA ? a : c, h1 = hA ? b : d;
+    var v0 = hA ? c : a, v1 = hA ? d : b;
+    var x = v0.x, y = h0.y;
+    var minHx = Math.min(h0.x, h1.x), maxHx = Math.max(h0.x, h1.x);
+    var minVy = Math.min(v0.y, v1.y), maxVy = Math.max(v0.y, v1.y);
+    if (x > minHx + 1 && x < maxHx - 1 && y > minVy + 1 && y < maxVy - 1) return { x: x, y: y };
+    return null;
+  }
+
+  /* =====================================================
+   * Hanan 网格 A* 布线
+   * ===================================================== */
+
+  function uniqueSorted(vals) {
+    vals = vals.map(function (v) { return Math.round(v * 10) / 10; }).sort(function (a, b) { return a - b; });
+    var out = [];
+    vals.forEach(function (v) {
+      if (!out.length || Math.abs(v - out[out.length - 1]) > 0.5) out.push(v);
+    });
+    return out;
+  }
+
+  function nearestIdx(arr, v) {
+    var lo = 0, hi = arr.length - 1;
+    while (lo < hi) {
+      var mid = (lo + hi) >> 1;
+      if (arr[mid] < v) lo = mid + 1; else hi = mid;
+    }
+    if (lo > 0 && Math.abs(arr[lo - 1] - v) < Math.abs(arr[lo] - v)) return lo - 1;
+    return lo;
+  }
+
+  function MinHeap() {
+    this.a = [];
+  }
+  MinHeap.prototype.push = function (item) {
+    var a = this.a;
+    a.push(item);
+    var i = a.length - 1;
+    while (i > 0) {
+      var p = (i - 1) >> 1;
+      if (a[p].f <= item.f) break;
+      a[i] = a[p]; i = p;
+    }
+    a[i] = item;
+  };
+  MinHeap.prototype.pop = function () {
+    var a = this.a;
+    if (!a.length) return null;
+    var top = a[0], last = a.pop();
+    if (a.length) {
+      var i = 0, n = a.length;
+      while (true) {
+        var l = i * 2 + 1, r = l + 1;
+        if (l >= n) break;
+        var m = (r < n && a[r].f < a[l].f) ? r : l;
+        if (a[m].f >= last.f) break;
+        a[i] = a[m]; i = m;
+      }
+      a[i] = last;
+    }
+    return top;
+  };
+
+  function astarRoute(p0, p1, obstacles, xs, ys, buses, netId, existing, opts) {
+    xs = uniqueSorted(xs.concat([p0.x, p1.x]));
+    ys = uniqueSorted(ys.concat([p0.y, p1.y]));
+    var nx = xs.length, ny = ys.length;
+    var si = nearestIdx(xs, p0.x), sj = nearestIdx(ys, p0.y);
+    var gi = nearestIdx(xs, p1.x), gj = nearestIdx(ys, p1.y);
+
+    var bendCost = opts.bendCost || 18;
+    var crossCost = opts.crossCost || 110;
+    var busList = (buses || []).filter(function (b) { return b.netId === netId; });
+    var otherBuses = (buses || []).filter(function (b) { return b.netId !== netId; });
+
+    // 预计算障碍相交（网格很小，直接算足够快）
+    function blockedPoint(i, j) {
+      var x = xs[i], y = ys[j];
+      for (var k = 0; k < obstacles.length; k++) {
+        var r = obstacles[k];
+        if (x > r.x + 0.5 && x < r.x + r.w - 0.5 && y > r.y + 0.5 && y < r.y + r.h - 0.5) return true;
+      }
+      return false;
+    }
+
+    var segScoreCache = {};
+    function segCost(i0, j0, i1, j1, dir, prevDir) {
+      var ax = xs[i0], ay = ys[j0], bx = xs[i1], by = ys[j1];
+      var len = Math.abs(bx - ax) + Math.abs(by - ay);
+      var a = { x: ax, y: ay }, b = { x: bx, y: by };
+      for (var k = 0; k < obstacles.length; k++) {
+        if (segHits(a, b, obstacles[k])) return Infinity;
+      }
+      var cost = len + (prevDir && prevDir !== dir ? bendCost : 0);
+
+      var key = Math.min(ax, bx) + ',' + Math.min(ay, by) + '|' + Math.max(ax, bx) + ',' + Math.max(ay, by);
+      var rel = segScoreCache[key];
+      if (!rel) {
+        rel = { cross: 0, same: 0, diff: 0 };
+        for (var e = 0; e < existing.length; e++) {
+          var s = existing[e];
+          var cp = crossPoint(a, b, { x: s.x1, y: s.y1 }, { x: s.x2, y: s.y2 });
+          var ov = overlapLen(a, b, { x: s.x1, y: s.y1 }, { x: s.x2, y: s.y2 });
+          if (s.netId === netId) {
+            rel.same += ov;
+          } else {
+            if (cp) rel.cross++;
+            rel.diff += ov;
+          }
+        }
+        segScoreCache[key] = rel;
+      }
+      cost += rel.cross * crossCost + rel.diff * 90 - Math.min(len * 0.7, rel.same * 0.6);
+
+      // 汇流通道：同网给强折扣，异网轻微排斥
+      var busBonus = 0, otherBus = 0;
+      for (var u = 0; u < busList.length; u++) {
+        var bb = busList[u];
+        busBonus += overlapLen(a, b, { x: bb.x1, y: bb.y1 }, { x: bb.x2, y: bb.y2 });
+      }
+      for (var v = 0; v < otherBuses.length; v++) {
+        var ob = otherBuses[v];
+        otherBus += overlapLen(a, b, { x: ob.x1, y: ob.y1 }, { x: ob.x2, y: ob.y2 });
+      }
+      cost -= Math.min(len * 0.8, busBonus * 0.8);
+      cost += otherBus * 2;
+      return Math.max(len * 0.08, cost);
+    }
+
+    // 方向编码：1← 2→ 3↑ 4↓，索引 = ((i*ny + j)*5 + d)
+    var N = nx * ny * 5;
+    var g = new Float64Array(N);
+    var prev = new Int32Array(N);
+    var closed = new Uint8Array(N);
+    for (var z = 0; z < N; z++) { g[z] = Infinity; prev[z] = -1; }
+
+    function idx(i, j, d) { return (i * ny + j) * 5 + d; }
+    function decDir(d) { return d; }
+
+    var startId = idx(si, sj, 0);
+    g[startId] = 0;
+    var heap = new MinHeap();
+    heap.push({ id: startId, f: Math.abs(p0.x - p1.x) + Math.abs(p0.y - p1.y) });
+    var dirs = [[0, 0, 0], [-1, 0, 1], [1, 0, 2], [0, -1, 3], [0, 1, 4]];
+
+    var goalFound = -1, iter = 0;
+    while (heap.a.length && iter++ < 60000) {
+      var cur = heap.pop();
+      var cid = cur.id;
+      if (closed[cid]) continue;
+      closed[cid] = 1;
+      var d = cid % 5, rem = (cid - d) / 5;
+      var j = rem % ny, i = (rem - j) / ny;
+      if (i === gi && j === gj) { goalFound = cid; break; }
+
+      for (var k = 1; k < dirs.length; k++) {
+        var ni = i + dirs[k][0], nj = j + dirs[k][1], nd = dirs[k][2];
+        if (ni < 0 || ni >= nx || nj < 0 || nj >= ny) continue;
+        if (blockedPoint(ni, nj)) continue;
+        var step = segCost(i, j, ni, nj, nd, d === 0 ? nd : decDir(d));
+        if (!isFinite(step)) continue;
+        var nid = idx(ni, nj, nd);
+        if (closed[nid]) continue;
+        var ng = g[cid] + step;
+        if (ng < g[nid] - 1e-6) {
+          g[nid] = ng;
+          prev[nid] = cid;
+          var h = Math.abs(xs[ni] - xs[gi]) + Math.abs(ys[nj] - ys[gj]);
+          heap.push({ id: nid, f: ng + h });
+        }
+      }
+    }
+
+    if (goalFound < 0) return null;
+    var raw = [];
+    var node = goalFound;
+    while (node !== -1) {
+      var dd = node % 5, r = (node - dd) / 5, jj = r % ny, ii = (r - jj) / ny;
+      raw.push({ x: xs[ii], y: ys[jj] });
+      node = prev[node];
+    }
+    raw.reverse();
+    if (!raw.length || Math.abs(raw[0].x - p0.x) > 0.5 || Math.abs(raw[0].y - p0.y) > 0.5) raw.unshift({ x: p0.x, y: p0.y });
+    var lastP = raw[raw.length - 1];
+    if (!lastP || Math.abs(lastP.x - p1.x) > 0.5 || Math.abs(lastP.y - p1.y) > 0.5) raw.push({ x: p1.x, y: p1.y });
+    return tidy(raw);
+  }
+
+  /** 单根走线兼容接口 */
   function routeWire(p0, p1, obstacles) {
-    var cands = [];
-
-    // 同轴直连
-    if (Math.abs(p0.y - p1.y) < 0.5 || Math.abs(p0.x - p1.x) < 0.5) cands.push([p0, p1]);
-
-    // L 形：先竖后横 / 先横后竖
-    cands.push([p0, { x: p1.x, y: p0.y }, p1]);
-    cands.push([p0, { x: p0.x, y: p1.y }, p1]);
-
-    // 中点 Z 形
-    var mx = (p0.x + p1.x) / 2, my = (p0.y + p1.y) / 2;
-    cands.push([p0, { x: mx, y: p0.y }, { x: mx, y: p1.y }, p1]);
-    cands.push([p0, { x: p0.x, y: my }, { x: p1.x, y: my }, p1]);
-
-    // 绕行通道：贴着每个障碍物外沿走
+    if (Math.abs(p0.y - p1.y) < 0.5 || Math.abs(p0.x - p1.x) < 0.5) {
+      var directHits = 0;
+      for (var k = 0; k < obstacles.length; k++) if (segHits(p0, p1, obstacles[k])) directHits++;
+      if (!directHits) return [{ x: p0.x, y: p0.y }, { x: p1.x, y: p1.y }];
+    }
+    var xs = [], ys = [];
     obstacles.forEach(function (r) {
-      [r.x - 2, r.x + r.w + 2].forEach(function (cx) {
-        cands.push([p0, { x: cx, y: p0.y }, { x: cx, y: p1.y }, p1]);
+      xs.push(r.x, r.x + r.w, r.x - 6, r.x + r.w + 6);
+      ys.push(r.y, r.y + r.h, r.y - 6, r.y + r.h + 6);
+    });
+    var found = astarRoute(p0, p1, obstacles, xs, ys, [], '', [], { bendCost: 16, crossCost: 110 });
+    return found || [{ x: p0.x, y: p0.y }, { x: p0.x, y: p1.y }, { x: p1.x, y: p1.y }];
+  }
+
+  /* =====================================================
+   * 合并同网共线段 + 拱桥跨线 + 分支节点圆点
+   * ===================================================== */
+
+  function ptKey(x, y) { return Math.round(x * 2) + ',' + Math.round(y * 2); }
+
+  function buildMergedSegments(allSegs) {
+    var groups = {};
+    allSegs.forEach(function (s) {
+      if (Math.abs(s.x1 - s.x2) < 0.5 && Math.abs(s.y1 - s.y2) < 0.5) return;
+      var horiz = Math.abs(s.y1 - s.y2) < 0.5;
+      var c = horiz ? Math.round(s.y1 * 10) / 10 : Math.round(s.x1 * 10) / 10;
+      var a = horiz ? Math.min(s.x1, s.x2) : Math.min(s.y1, s.y2);
+      var b = horiz ? Math.max(s.x1, s.x2) : Math.max(s.y1, s.y2);
+      var key = s.netId + '|' + (horiz ? 'H' : 'V') + '|' + c;
+      (groups[key] = groups[key] || []).push({ c: c, a: a, b: b, netId: s.netId, horiz: horiz, wmap: {} });
+      var g = groups[key];
+      var item = g[g.length - 1];
+      (s.wireIds || []).forEach(function (id) { item.wmap[id] = true; });
+    });
+
+    var merged = [];
+    Object.keys(groups).forEach(function (k) {
+      var list = groups[k].sort(function (a, b) { return a.a - b.a || a.b - b.b; });
+      var cur = null;
+      list.forEach(function (it) {
+        if (!cur) { cur = { c: it.c, a: it.a, b: it.b, netId: it.netId, horiz: it.horiz, wmap: Object.assign({}, it.wmap) }; return; }
+        if (it.a <= cur.b + 0.5) {
+          cur.b = Math.max(cur.b, it.b);
+          Object.keys(it.wmap).forEach(function (id) { cur.wmap[id] = true; });
+        } else {
+          merged.push(cur);
+          cur = { c: it.c, a: it.a, b: it.b, netId: it.netId, horiz: it.horiz, wmap: Object.assign({}, it.wmap) };
+        }
       });
-      [r.y - 2, r.y + r.h + 2].forEach(function (cy) {
-        cands.push([p0, { x: p0.x, y: cy }, { x: p1.x, y: cy }, p1]);
+      if (cur) merged.push(cur);
+    });
+
+    return merged.map(function (m) {
+      return {
+        axis: m.horiz ? 'H' : 'V',
+        c: m.c, a: m.a, b: m.b, netId: m.netId,
+        wireIds: Object.keys(m.wmap).sort(),
+        x1: m.horiz ? m.a : m.c, y1: m.horiz ? m.c : m.a,
+        x2: m.horiz ? m.b : m.c, y2: m.horiz ? m.c : m.b,
+        d: ''
+      };
+    });
+  }
+
+  function finishSegments(merged, fillet) {
+    // 异网交叉：在竖段上画半圆拱桥跨过去
+    var hopsBySeg = {};
+    for (var i = 0; i < merged.length; i++) {
+      var s = merged[i];
+      if (s.axis !== 'V') continue;
+      var hops = [];
+      for (var j = 0; j < merged.length; j++) {
+        var t = merged[j];
+        if (t.axis !== 'H' || t.netId === s.netId) continue;
+        if (t.c > s.a + 1 && t.c < s.b - 1 && s.c > t.a + 1 && s.c < t.b - 1) hops.push(t.c);
+      }
+      if (hops.length) hopsBySeg[i] = hops.sort(function (a, b) { return a - b; });
+    }
+
+    merged.forEach(function (s, idx) {
+      var r = 6;
+      if (s.axis === 'V' && hopsBySeg[idx]) {
+        var d = 'M' + fmt(s.c) + ' ' + fmt(s.a);
+        hopsBySeg[idx].forEach(function (cy) {
+          d += ' L' + fmt(s.c) + ' ' + fmt(cy - r) + ' A' + r + ' ' + r + ' 0 0 1 ' + fmt(s.c) + ' ' + fmt(cy + r);
+        });
+        d += ' L' + fmt(s.c) + ' ' + fmt(s.b);
+        s.d = d;
+      } else {
+        s.d = 'M' + fmt(s.x1) + ' ' + fmt(s.y1) + ' L' + fmt(s.x2) + ' ' + fmt(s.y2);
+      }
+    });
+
+    // 分支节点：从该点出发的同网方向射线 ≥ 3（排除普通拐角和直通线）
+    var cand = {};
+    merged.forEach(function (s) {
+      cand[ptKey(s.x1, s.y1)] = { x: s.x1, y: s.y1 };
+      cand[ptKey(s.x2, s.y2)] = { x: s.x2, y: s.y2 };
+    });
+    for (var a = 0; a < merged.length; a++) {
+      for (var b = a + 1; b < merged.length; b++) {
+        var sa = merged[a], sb = merged[b];
+        if (sa.netId !== sb.netId || sa.axis === sb.axis) continue;
+        var h = sa.axis === 'H' ? sa : sb, v = sa.axis === 'V' ? sa : sb;
+        if (v.c > h.a + 0.5 && v.c < h.b - 0.5 && h.c > v.a + 0.5 && h.c < v.b - 0.5) {
+          cand[ptKey(v.c, h.c)] = { x: v.c, y: h.c };
+        }
+      }
+    }
+
+    var byNet = {};
+    merged.forEach(function (s) { (byNet[s.netId] = byNet[s.netId] || []).push(s); });
+
+    var junctions = [];
+    Object.keys(cand).forEach(function (k) {
+      var p = cand[k];
+      // 找到该点所属 net（同一点若有多个 net，各自判断）
+      var netsHere = {};
+      merged.forEach(function (s) {
+        if (s.axis === 'H' && Math.abs(s.c - p.y) < 0.6 && p.x >= s.a - 0.5 && p.x <= s.b + 0.5) netsHere[s.netId] = true;
+        if (s.axis === 'V' && Math.abs(s.c - p.x) < 0.6 && p.y >= s.a - 0.5 && p.y <= s.b + 0.5) netsHere[s.netId] = true;
+      });
+      Object.keys(netsHere).forEach(function (nid) {
+        var segs = byNet[nid] || [];
+        var l = false, r = false, u = false, dn = false;
+        segs.forEach(function (s) {
+          if (s.axis === 'H' && Math.abs(s.c - p.y) < 0.6) {
+            if (s.b > p.x + 1 && s.a <= p.x + 1) r = true;
+            if (s.a < p.x - 1 && s.b >= p.x - 1) l = true;
+          }
+          if (s.axis === 'V' && Math.abs(s.c - p.x) < 0.6) {
+            if (s.b > p.y + 1 && s.a <= p.y + 1) dn = true;
+            if (s.a < p.y - 1 && s.b >= p.y - 1) u = true;
+          }
+        });
+        var dirs = (l ? 1 : 0) + (r ? 1 : 0) + (u ? 1 : 0) + (dn ? 1 : 0);
+        if (dirs >= 3) junctions.push({ x: p.x, y: p.y, netId: nid });
       });
     });
 
-    var best = null, bestScore = Infinity;
-    cands.forEach(function (raw) {
-      var pts = tidy(raw);
-      if (pts.length < 2) return;
-      var score = polyHits(pts, obstacles) * 100000 + polyLen(pts) + (pts.length - 2) * 12;
-      if (score < bestScore) { bestScore = score; best = pts; }
+    return junctions;
+  }
+
+  function clearStub(inst, pinId, s, obs) {
+    var d = Parts.pinDir(inst, pinId);
+    for (var step = 0; step < 20; step++) {
+      var hit = false;
+      for (var k = 0; k < obs.length; k++) {
+        var r = obs[k];
+        if (s.x > r.x + 0.5 && s.x < r.x + r.w - 0.5 && s.y > r.y + 0.5 && s.y < r.y + r.h - 0.5) { hit = true; break; }
+      }
+      if (!hit) return s;
+      s = { x: s.x + d.x * 8, y: s.y + d.y * 8 };
+    }
+    return s;
+  }
+
+  function routeAll(state, opts) {
+    opts = opts || {};
+    var view = opts.view || 'schematic';
+    var cfg = CFG[view] || CFG.schematic;
+    var netInfo = opts.netInfo || Net.computeNets(state);
+    var byId = {};
+    state.components.forEach(function (c) { byId[c.id] = c; });
+    var obs = obstaclesOf(state, cfg.clear, view);
+    var buses = opts.buses || [];
+    var fillet = cfg.fillet;
+
+    var xs = [], ys = [];
+    obs.forEach(function (r) {
+      xs.push(r.x, r.x + r.w);
+      ys.push(r.y, r.y + r.h);
     });
-    return best || [p0, p1];
+    buses.forEach(function (b) {
+      xs.push(b.x1, b.x2, b.x1 - 10, b.x1 + 10);
+      ys.push(b.y1, b.y2, b.y1 - 10, b.y1 + 10);
+    });
+
+    var pending = [];
+    state.wires.forEach(function (w, order) {
+      var ca = byId[w.a.c], cb = byId[w.b.c];
+      if (!ca || !cb) return;
+      var pa = Parts.pinPos(ca, w.a.p), pb = Parts.pinPos(cb, w.b.p);
+      var sa = clearStub(ca, w.a.p, stub(ca, w.a.p, cfg.clear, view), obs);
+      var sb = clearStub(cb, w.b.p, stub(cb, w.b.p, cfg.clear, view), obs);
+      var net = netInfo.netOf[Net.pinKey(w.a.c, w.a.p)];
+      var netId = net ? net.id : ('unknown:' + w.id);
+      xs.push(sa.x, sb.x); ys.push(sa.y, sb.y);
+      pending.push({ wire: w, order: order, pa: pa, pb: pb, sa: sa, sb: sb, netId: netId });
+    });
+
+    // 主回路里较短的局部连线先走，长跨线后走以利用既有干路
+    pending.sort(function (a, b) {
+      var la = Math.abs(a.pa.x - a.pb.x) + Math.abs(a.pa.y - a.pb.y);
+      var lb = Math.abs(b.pa.x - b.pb.x) + Math.abs(b.pa.y - b.pb.y);
+      return la - lb || a.order - b.order;
+    });
+
+    var existing = [];
+    var byWire = {};
+    pending.forEach(function (p) {
+      var mid = astarRoute(p.sa, p.sb, obs, xs, ys, buses, p.netId, existing, {
+        bendCost: view === 'pictorial' ? 12 : 20,
+        crossCost: view === 'pictorial' ? 360 : 420
+      });
+      if (!mid) {
+        mid = [{ x: p.sa.x, y: p.sa.y }, { x: p.sa.x, y: p.sb.y }, { x: p.sb.x, y: p.sb.y }];
+      }
+      var pts = tidy([p.pa].concat(mid, [p.pb]));
+      for (var i = 0; i < pts.length - 1; i++) {
+        existing.push({ x1: pts[i].x, y1: pts[i].y, x2: pts[i + 1].x, y2: pts[i + 1].y, netId: p.netId });
+      }
+      byWire[p.wire.id] = {
+        id: p.wire.id, wireId: p.wire.id, netId: p.netId, pts: pts,
+        d: orthoPath(pts, fillet), color: WIRE_COLOR
+      };
+    });
+
+    var rawSegs = [];
+    pending.forEach(function (p) {
+      var r = byWire[p.wire.id];
+      if (!r) return;
+      for (var i = 0; i < r.pts.length - 1; i++) {
+        rawSegs.push({
+          x1: r.pts[i].x, y1: r.pts[i].y,
+          x2: r.pts[i + 1].x, y2: r.pts[i + 1].y,
+          netId: r.netId, wireIds: [p.wire.id]
+        });
+      }
+    });
+    var merged = buildMergedSegments(rawSegs);
+    var junctions = finishSegments(merged, fillet);
+
+    return { byWire: byWire, segments: merged, junctions: junctions };
   }
 
   function fmt(v) { return Math.round(v * 10) / 10; }
 
-  /**
-   * 折线 → SVG path，直角拐点用二次贝塞尔倒圆角。
-   * 倒角是必须的：直角拐点在 2.2px 线宽下会糊成一团，印刷电路图也都走圆角。
-   */
   function orthoPath(pts, r) {
     if (pts.length < 2) return '';
     var d = 'M' + fmt(pts[0].x) + ' ' + fmt(pts[0].y);
@@ -376,6 +756,7 @@
       var p = pts[i], a = pts[i - 1], b = pts[i + 1];
       var inLen = Math.abs(p.x - a.x) + Math.abs(p.y - a.y);
       var outLen = Math.abs(b.x - p.x) + Math.abs(b.y - p.y);
+      if (inLen < 0.01 || outLen < 0.01) continue;
       var rr = Math.min(r, inLen / 2, outLen / 2);
       if (rr < 1) { d += ' L' + fmt(p.x) + ' ' + fmt(p.y); continue; }
       var s = { x: p.x + (a.x - p.x) / inLen * rr, y: p.y + (a.y - p.y) / inLen * rr };
@@ -387,46 +768,39 @@
     return d + ' L' + fmt(last.x) + ' ' + fmt(last.y);
   }
 
-  /* =====================================================
-   * 导出
-   * ===================================================== */
-  /**
-   * 实物图接线柱的颜色：跟着这个柱所在**节点的电位**走，规则和导线完全一致
-   * （正极红、负极黑、其它中性灰），于是「这根线的颜色 == 它插着的那个柱的颜色」，
-   * 看图时不用去对柱子的位置。
-   *
-   * 标了 fixedPosts 的元件不走这条规则：电表的 +/− 端、电池的两极是约定俗成的
-   * 固定色，跟电路怎么接无关（电池没接成通路时也得看得出哪边是正极）。
-   *
-   * @returns {Object} {a:'var(--wire-pos)', b:'var(--wire-neg)'}，
-   *                    由 app.js 注入 art 那层 <g>，页面和导出共用同一份结果
-   */
+  /* ---------- 颜色 ---------- */
+
+  function wireColor() {
+    return WIRE_COLOR;
+  }
+
+  /** 接线柱：电池/电表固定 +红 −灰蓝，其余中性金属色（导线统一红色） */
   function postColors(an, comp) {
     var def = Parts.get(comp.part);
     var out = {};
     def.pins.forEach(function (p, i) {
-      if (def.fixedPosts) {
-        out[p.id] = i === 0 ? 'var(--wire-pos)' : 'var(--wire-neg)';
-        return;
-      }
-      // 没有分析结果时按中性灰处理，别硬套一个可能错的极性
-      var net = an && an.netInfo && an.netInfo.netOf[Net.pinKey(comp.id, p.id)];
-      out[p.id] = net ? wireColor(net, an.S, an.T) : 'var(--wire-mid)';
+      out[p.id] = def.fixedPosts
+        ? (i === 0 ? 'var(--post-pos)' : 'var(--post-neg)')
+        : 'var(--post-plain)';
     });
     return out;
   }
 
   global.CircuitLayout = {
+    WIRE_COLOR: WIRE_COLOR,
+    WIRE_HEX: WIRE_HEX,
     layoutSchematic: layoutSchematic,
     layoutPictorial: layoutPictorial,
+    routeAll: routeAll,
     routeWire: routeWire,
     orthoPath: orthoPath,
     obstaclesOf: obstaclesOf,
     stub: stub,
     segHits: segHits,
+    segOverlapLen: overlapLen,
     wireColor: wireColor,
     postColors: postColors,
-    resetCache: function () { unitCache = {}; },
-    ROW_GAP: ROW_GAP
+    resetCache: function () {},
+    ROW_GAP: CFG.schematic.rowGap
   };
 })(window);

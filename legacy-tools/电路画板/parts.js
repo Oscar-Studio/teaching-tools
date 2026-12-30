@@ -21,7 +21,7 @@
   var METAL = '#8a8f98';       // 实物图里的金属件
   var BODY = '#d9dde3';        // 实物图里的元件外壳
   var BODY_DARK = '#b6bcc6';
-  var WIRE_RED = '#e04a4a';
+  var WIRE_RED = '#e53935';
   var WIRE_BLACK = '#2b2f36';
 
   /** 两端元件的通用引脚（水平放置） */
@@ -43,8 +43,10 @@
     return leads(M) +
       '<circle cx="0" cy="0" r="' + M + '"/>' +
       '<text x="0" y="1" text-anchor="middle" dominant-baseline="central" ' +
-      'font-size="16" font-family="Georgia, "Times New Roman", serif" ' +
-      'fill="#1c1f24" class="sym-text">' + ch + '</text>';
+      'font-size="16" font-family="Georgia, serif" ' +
+      'fill="#1c1f24" class="sym-text">' + ch + '</text>' +
+      '<text x="-23" y="-8" data-upright="1" text-anchor="middle" font-size="11" fill="#1c1f24" class="sym-text">+</text>' +
+      '<text x="23" y="-8" data-upright="1" text-anchor="middle" font-size="11" fill="#1c1f24" class="sym-text">−</text>';
   }
 
   /** 实物图里的仪表表盘 */
@@ -98,12 +100,16 @@
                '<line x1="-6"  y1="-9"  x2="-6"  y2="9"/>' +
                '<line x1="4"   y1="-18" x2="4"   y2="18"/>' +
                '<line x1="14"  y1="-9"  x2="14"  y2="9"/>' +
-               '<line x1="14"  y1="0"   x2="' + PIN_DX + '" y2="0"/>';
+               '<line x1="14"  y1="0"   x2="' + PIN_DX + '" y2="0"/>' +
+               '<text x="-16" y="-23" data-upright="1" text-anchor="middle" font-size="12" fill="#1c1f24" class="sym-text">+</text>' +
+               '<text x="16"  y="-13" data-upright="1" text-anchor="middle" font-size="12" fill="#1c1f24" class="sym-text">−</text>';
       },
       pictorial: function () {
         var s = '';
         s += '<rect x="-30" y="-17" width="60" height="34" rx="6" fill="' + BODY + '" stroke="' + BODY_DARK + '" stroke-width="1.5"/>';
         s += '<rect x="-30" y="-17" width="60" height="12" rx="6" fill="' + BODY_DARK + '" opacity=".5"/>';
+        s += '<text x="-17" y="4" data-upright="1" text-anchor="middle" font-size="11" font-weight="700" fill="#334155">+</text>' +
+             '<text x="17" y="4" data-upright="1" text-anchor="middle" font-size="11" font-weight="700" fill="#334155">−</text>';
         return s + posts();   // 接线柱画最后，免得被机身压掉半边
       },
       size: { w: 84, h: 56 }
@@ -323,17 +329,22 @@
         y: inst.y + pin.x * sin + pin.y * cos
       };
     },
-    /** 元件在全局坐标系下的外接盒（用于点选） */
-    bbox: function (inst) {
+    /** 元件在全局坐标系下的外接盒（支持任意旋转角） */
+    bbox: function (inst, view) {
       var def = PARTS[inst.part];
-      var sz = def.size || { w: 80, h: 56 };
-      var swap = (inst.rot === 90 || inst.rot === 270);
-      return {
-        x: inst.x - (swap ? sz.h : sz.w) / 2,
-        y: inst.y - (swap ? sz.w : sz.h) / 2,
-        w: swap ? sz.h : sz.w,
-        h: swap ? sz.w : sz.h
-      };
+      var sz = view === 'schematic' ? { w: 68, h: 52 } : (def.size || { w: 80, h: 56 });
+      var rad = (inst.rot || 0) * Math.PI / 180;
+      var c = Math.abs(Math.cos(rad)), s = Math.abs(Math.sin(rad));
+      var w = sz.w * c + sz.h * s, h = sz.w * s + sz.h * c;
+      return { x: inst.x - w / 2, y: inst.y - h / 2, w: w, h: h };
+    },
+    /** 引脚朝外的正交单位方向（沿世界 0/90/180/270° 轴） */
+    pinDir: function (inst, pinId) {
+      var def = PARTS[inst.part];
+      var pin = def.pins.filter(function (p) { return p.id === pinId; })[0] || def.pins[0];
+      var ang = Math.atan2(pin.y, pin.x) + (inst.rot || 0) * Math.PI / 180;
+      var snapped = Math.round(ang / (Math.PI / 2)) * (Math.PI / 2);
+      return { x: Math.round(Math.cos(snapped)), y: Math.round(Math.sin(snapped)) };
     }
   };
 })(window);
