@@ -452,6 +452,23 @@
       "demoFile": "六冲程汽油机工作循环模拟器/index.html"
     },
     {
+      "id": "fourier-wheel",
+      "name": "傅里叶轮",
+      "description": "画出任意形状，观察一组旋转的圆（傅里叶轮）把它重新描绘出来；拖动滑条调整轮数，轮子越多越接近原图。",
+      "tags": [
+        "傅里叶",
+        "动画",
+        "图像",
+        "绘制"
+      ],
+      "subject": [
+        "数学"
+      ],
+      "icon": "🌀",
+      "featured": true,
+      "demoFile": "傅里叶轮/index.html"
+    },
+    {
       "id": "circuit-board",
       "name": "电路画板",
       "description": "直流电路实时仿真，点击开关点亮灯泡，拖动滑动变阻器观察亮度和电流表、电压表读数变化。支持实物图与电路图互转、串并联接线检查、PNG/SVG/JSON 导出和分享。",

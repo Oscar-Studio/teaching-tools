@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="description"
+        content="在画布上画出任意形状，观察一组旋转的傅里叶轮（圆轮）把它重新描绘出来；拖动滑条调整轮数，轮子越多越接近原图。">
+    <link rel="canonical" href="https://edu.oscarstudio.cn/%E5%82%85%E9%87%8C%E5%8F%B6%E8%BD%AE/">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Oscar Studio 教学工具">
+    <meta property="og:title" content="傅里叶轮 | Oscar Studio 教学工具">
+    <meta property="og:description"
+        content="画出任意形状，用一组旋转的傅里叶轮把它重新描绘出来；拖动滑条调整轮数，轮子越多越接近原图。">
+    <meta property="og:url" content="https://edu.oscarstudio.cn/%E5%82%85%E9%87%8C%E5%8F%B6%E8%BD%AE/">
+    <meta property="og:image" content="https://edu.oscarstudio.cn/logo.png">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>傅里叶轮 | Oscar Studio 教学工具</title>
+    <link rel="stylesheet" href="../_shared/design-tokens.css">
+    <link rel="stylesheet" href="./style.css">
+    <script src="../_shared/tool-header.js"></script>
+    <script src="../_shared/theme-tokens.js"></script>
+    <script defer src="./fourier.js"></script>
+    <script defer src="./app.js"></script>
+</head>
+
+<body>
+    <main class="studio">
+        <header class="intro">
+            <p class="eyebrow">数学 · 傅里叶变换</p>
+            <h1>傅里叶轮</h1>
+            <p>画一个形状，看一组旋转的圆怎样把它重新描出来。拖动滑条改变轮数，轮子越多，笔尖越贴近你的笔迹。</p>
+        </header>
+
+        <div class="workspace">
+            <section class="stage" id="stage" aria-label="傅里叶轮画布">
+                <canvas id="canvas" aria-label="绘制与傅里叶轮动画画布">你的浏览器不支持 Canvas，无法使用傅里叶轮。</canvas>
+
+                <div class="stage-hint" id="hint">
+                    <svg class="hint-orbit" viewBox="0 0 120 120" aria-hidden="true">
+                        <g class="orbit orbit-a"><circle cx="60" cy="60" r="44"/></g>
+                        <g class="orbit orbit-b"><circle cx="60" cy="60" r="25"/></g>
+                        <g class="orbit orbit-c"><circle cx="60" cy="60" r="10"/></g>
+                        <circle class="orbit-core" cx="60" cy="60" r="3.2"/>
+                    </svg>
+                    <p class="hint-title">在这里画一个形状</p>
+                    <p class="hint-sub">按住鼠标或手指拖动，松手后傅里叶轮会沿着你的笔迹重新绘制。也可以直接选一个预设形状。</p>
+                </div>
+
+                <div class="stage-legend" aria-hidden="true">
+                    <span><i class="swatch swatch-ghost"></i>原图</span>
+                    <span><i class="swatch swatch-trace"></i>傅里叶绘制</span>
+                </div>
+            </section>
+
+            <aside class="panel" id="panel" aria-label="控制面板">
+                <section class="group">
+                    <div class="wheel-head">
+                        <label class="group-label" for="wheels" id="wheelsLabel">轮数</label>
+                        <span class="wheel-count"><output id="wheelsValue" for="wheels">50</output><span class="unit">轮</span></span>
+                    </div>
+                    <input class="range" id="wheels" type="range" min="1" max="256" step="1" value="50" disabled>
+                    <div class="range-scale" aria-hidden="true"><span>1</span><span>256</span></div>
+                    <div class="coverage" title="还原度 = 100% − 笔尖轨迹与原始笔迹的最大偏差（偏差以图形最大半径为基准）">
+                        <div class="coverage-head"><span>还原度</span><strong id="coverageValue">—</strong></div>
+                        <div class="coverage-track"><span id="coverageBar"></span></div>
+                    </div>
+                </section>
+
+                <section class="group">
+                    <div class="transport">
+                        <button class="btn primary" id="togglePlay" type="button" disabled aria-label="暂停动画">
+                            <svg class="ico ico-pause" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="3.2" y="2.6" width="3.2" height="10.8" rx="1"/><rect x="9.6" y="2.6" width="3.2" height="10.8" rx="1"/></svg>
+                            <svg class="ico ico-play" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4.4 2.4v11.2a.6.6 0 0 0 .92.5l8.9-5.6a.6.6 0 0 0 0-1L5.32 1.9a.6.6 0 0 0-.92.5Z"/></svg>
+                            <span id="playLabel">暂停</span>
+                        </button>
+                        <button class="btn ghost" id="restart" type="button" disabled>
+                            <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.6 8a5.4 5.4 0 1 0 1.7-3.9"/><path d="M2.4 2.4v3.4h3.4"/></svg>
+                            <span>重播</span>
+                        </button>
+                    </div>
+                    <div class="speed-row">
+                        <span class="mini-label">速度</span>
+                        <div class="seg" role="group" aria-label="播放速度">
+                            <button class="seg-btn" type="button" data-speed="0.5" aria-pressed="false" disabled>0.5×</button>
+                            <button class="seg-btn" type="button" data-speed="1" aria-pressed="true" disabled>1×</button>
+                            <button class="seg-btn" type="button" data-speed="2" aria-pressed="false" disabled>2×</button>
+                            <button class="seg-btn" type="button" data-speed="4" aria-pressed="false" disabled>4×</button>
+                        </div>
+                    </div>
+                </section>
+
+                <section class="group">
+                    <div class="switch-grid">
+                        <label class="switch">
+                            <input id="showCircles" type="checkbox" checked disabled>
+                            <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+                            <span class="switch-label">显示圆轮</span>
+                        </label>
+                        <label class="switch">
+                            <input id="showOriginal" type="checkbox" checked disabled>
+                            <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+                            <span class="switch-label">显示原图</span>
+                        </label>
+                    </div>
+                </section>
+
+                <section class="group">
+                    <span class="group-label" id="presetLabel">试试这些形状</span>
+                    <div class="preset-grid" role="group" aria-labelledby="presetLabel">
+                        <button class="preset-btn" type="button" data-preset="circle">
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.2"/></svg><span>圆</span>
+                        </button>
+                        <button class="preset-btn" type="button" data-preset="heart">
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg><span>心形</span>
+                        </button>
+                        <button class="preset-btn" type="button" data-preset="star">
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.4 14.7 9l6 .9-4.3 4.2 1 6-5.4-2.8L6.6 20l1-6-4.3-4.2 6-.9Z"/></svg><span>五角星</span>
+                        </button>
+                        <button class="preset-btn" type="button" data-preset="infinity">
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.2 15.8c-2.1 0-3.8-1.7-3.8-3.8s1.7-3.8 3.8-3.8c3.8 0 5.2 7.6 8.6 7.6 2.1 0 3.8-1.7 3.8-3.8s-1.7-3.8-3.8-3.8c-3.4 0-4.8 7.6-8.6 7.6Z"/></svg><span>无限 ∞</span>
+                        </button>
+                    </div>
+                </section>
+
+                <button class="btn ghost wide" id="redraw" type="button" disabled>
+                    <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.9 2.3a1.4 1.4 0 0 1 2 2L5.6 12.6l-3 .8.8-3 8.5-8.1Z"/></svg>
+                    <span>重新绘制</span>
+                </button>
+
+                <details class="theory">
+                    <summary>为什么能画出来？</summary>
+                    <p>把笔迹看成复平面上的闭合曲线，做一次离散傅里叶变换，就得到一串复数系数 c<sub>k</sub>。每个系数对应一个圆轮：半径 |c<sub>k</sub>|，一整圈内旋转 k 次；圆轮首尾相接，笔尖的位置就是这些旋转叠加的结果。按振幅从大到小保留前 N 个轮，就得到「N 轮」的近似——轮数越多，笔尖越贴近原图。</p>
+                </details>
+            </aside>
+        </div>
+    </main>
+</body>
+
+</html>
