@@ -251,14 +251,14 @@
     if (state.components.length) state.laidOut[state.view] = true;
   }
 
-  function boxFree(inst, ignoreId, view, posMap, components = state.components) {
+  function boxFree(inst, ignoreId, view, posMap, components = state.components, pad = 48) {
     var b = Parts.bbox(inst, view);
     return !components.some(function (o) {
       if (o.id === ignoreId) return false;
       var p = posMap && posMap[o.id] ? posMap[o.id] : o;
       var ob = Parts.bbox({ part: o.part, x: p.x, y: p.y, rot: p.rot || 0 }, view);
-      return b.x < ob.x + ob.w + 48 && b.x + b.w + 48 > ob.x &&
-             b.y < ob.y + ob.h + 48 && b.y + b.h + 48 > ob.y;
+      return b.x < ob.x + ob.w + pad && b.x + b.w + pad > ob.x &&
+             b.y < ob.y + ob.h + pad && b.y + b.h + pad > ob.y;
     });
   }
 
@@ -830,6 +830,8 @@
         } else {
           var x = snap(p.x - d.dx), y = snap(p.y - d.dy);
           if (c.x === x && c.y === y) return;
+          // 手动摆放只挡真实重叠：自动摆位用的 48px 留白会把刚拖入的新元件卡在原地。
+          if (!boxFree({ part: c.part, x: x, y: y, rot: c.rot || 0 }, c.id, state.view, null, state.components, 0)) return;
           c.x = x; c.y = y;
         }
         render();
@@ -846,7 +848,7 @@
       } else if (d.id && d.moved) {
         lastTap = null;
         var c = byId(d.id);
-        if (d.mode === 'move' && !boxFree(c,c.id,state.view)) {
+        if (d.mode === 'move' && !boxFree(c,c.id,state.view,null,state.components,0)) {
           c.x = d.start.x;
           c.y = d.start.y;
           setHint('此处已有元件，已回到原位。');
@@ -1037,9 +1039,14 @@
     var sy = a.y * ui.scale + ui.ty - 10;
     // #canvas 是 overflow:hidden，按钮有一半出界就会被裁掉而点不到，必须夹在画布内
     var w = box.offsetWidth, h = box.offsetHeight;
-    var boxW = $('#canvas').clientWidth;
+    var boxW = $('#canvas').clientWidth, boxH = $('#canvas').clientHeight;
+    // 元件贴到画布顶部时，原本「夹回画布内」会把工具条压在元件身上，
+    // 点元件中心会点到按钮而不是元件（旋转代替了拖动）。上方放不下就改放到下方。
+    if (c && sy - h < 4) {
+      sy = (c.y + Parts.bbox(c, state.view).h / 2) * ui.scale + ui.ty + 10 + h;
+    }
     box.style.left = Math.round(Math.max(w / 2 + 4, Math.min(boxW - w / 2 - 4, sx))) + 'px';
-    box.style.top = Math.round(Math.min($("#canvas").clientHeight - 4, Math.max(h + 4, sy))) + 'px';
+    box.style.top = Math.round(Math.min(boxH - 4, Math.max(h + 4, sy))) + 'px';
   }
 
   /**
