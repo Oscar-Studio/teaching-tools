@@ -173,7 +173,11 @@
   }
 
   function makeParallel(group, u, v) {
-    var kids = group.map(function (g) { return orientBlock(g, u, v); });
+    // 同端点的支路可能在不同归约轮次完成，合并到同一层汇流排。
+    var kids = group.flatMap(function (g) {
+      var child = orientBlock(g, u, v);
+      return child.kind === 'parallel' ? child.children : [child];
+    });
     return { kind: 'parallel', u: u, v: v, children: kids, comps: flatComps(kids) };
   }
 

@@ -20,7 +20,6 @@
     gradient('cell', '11161f 373e49 626875 2d303b 191c23 3d414b') +
     gradient('coil', '303644 8a96a5 dce3eb 748192 3c4553 222631 626a77') +
     `<radialGradient id="lab-face" r=".69"><stop offset=".55" stop-color="#fff"/><stop offset=".9" stop-color="#e4e5e9"/><stop offset="1" stop-color="#acafb6"/></radialGradient>
-    <radialGradient id="lab-splice" cx=".32" cy=".28" r=".75"><stop stop-color="#ffe3c8"/><stop offset=".2" stop-color="#ff7365"/><stop offset=".5" stop-color="#ea1826"/><stop offset=".84" stop-color="#ae0c1a"/><stop offset="1" stop-color="#600710"/></radialGradient>
     <radialGradient id="lab-halo"><stop stop-color="#fff9bd"/><stop offset=".3" stop-color="#ffcc52" stop-opacity=".62"/><stop offset=".58" stop-color="#ffad2b" stop-opacity=".2"/><stop offset="1" stop-color="#ffa52a" stop-opacity="0"/></radialGradient>
     <radialGradient id="lab-hot" cx=".5" cy=".64" r=".62"><stop stop-color="#fffffa"/><stop offset=".45" stop-color="#fff6b2"/><stop offset="1" stop-color="#ffbb38"/></radialGradient>
     <radialGradient id="lab-glass" cx=".45" cy=".42" r=".58"><stop stop-color="#8799b4" stop-opacity=".06"/><stop offset=".71" stop-color="#9cadc3" stop-opacity=".23"/><stop offset=".9" stop-color="#e4ecff" stop-opacity=".62"/><stop offset="1" stop-color="#768398"/></radialGradient>

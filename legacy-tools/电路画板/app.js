@@ -28,8 +28,6 @@
     seq: 1
   };
 
-  var viewBuses = { pictorial: null, schematic: null };
-
   var ui = {
     sel: null,               // 选中的元件 id
     selWire: null,           // 选中的导线 id（与 sel 互斥）
@@ -97,7 +95,6 @@
       state.viewPos = { pictorial: {}, schematic: {} };
       state.laidOut = { pictorial: false, schematic: false };
     }
-    viewBuses = { pictorial: null, schematic: null };
     invalidate();
   }
   function commit(label) {
@@ -305,7 +302,6 @@
       });
       state.viewPos[view] = nextPos;
       state.laidOut[view] = true;
-      viewBuses[view] = (layout && layout.buses) || [];
     } else {
       placeMissingInView(view);
     }
@@ -320,13 +316,12 @@
   var routeCacheKey = '', routeBundle = null;
 
   function getRouteBundle() {
-    var buses = viewBuses[state.view] || [];
-    var key = state.view + '|' + JSON.stringify(buses) + '|' +
+    var key = state.view + '|' +
       state.components.map(function (c) { return [c.id, c.part, Math.round(c.x * 10) / 10, Math.round(c.y * 10) / 10, c.rot || 0, c.props.low, c.props.upperLeft, c.props.lowerRight].join(','); }).join(';') +
       '|' + state.wires.map(function (w) { return [w.id, w.a.c, w.a.p, w.b.c, w.b.p].join(','); }).join(';');
     if (!routeBundle || key !== routeCacheKey) {
       routeBundle = Layout.routeAll(state, {
-        view: state.view, netInfo: getAnalysis().netInfo, buses: buses
+        view: state.view, analysis: getAnalysis()
       });
       routeCacheKey = key;
     }
@@ -446,8 +441,7 @@
       drawCable(gRoutes,bundle.runs.flatMap(r => r.bridges).join(' '));
     }
     bundle.junctions.forEach(function (p) {
-      gRoutes.appendChild(el('circle', {cx:p.x, cy:p.y, r:physical ? 5 : 4, class:'junction-dot', style:'--wc:'+wire}));
-      if (physical) gRoutes.appendChild(el('circle',{cx:p.x,cy:p.y,r:5.2,fill:'url(#lab-splice)'}));
+      gRoutes.appendChild(el('circle', {cx:p.x, cy:p.y, r:4, class:'junction-dot', style:'--wc:'+wire}));
     });
     const highlight = ui.rewire?.id || ui.selWire;
     if (highlight) {
@@ -737,7 +731,6 @@
     var a = {c:start.c,p:start.p}, b = {c:end.c,p:end.p};
     if (original) Object.assign(original,{a,b});
     else state.wires.push({id:uid('w'),a,b});
-    viewBuses = {pictorial:null,schematic:null};
     invalidate();
     commit('wire');
   }
@@ -838,7 +831,6 @@
           var x = snap(p.x - d.dx), y = snap(p.y - d.dy);
           if (c.x === x && c.y === y) return;
           c.x = x; c.y = y;
-          viewBuses[state.view] = null;
         }
         render();
       }
@@ -895,7 +887,6 @@
     var c = byId(ui.sel);
     if (!c) return;
     c.rot = (c.rot + 90) % 360;
-    viewBuses[state.view] = null;
     saveCurrentPositions();
     commit('rotate');
   }
@@ -1004,7 +995,6 @@
 
   function deleteSelected() {
     if (ui.drag || !(ui.sel || ui.selWire)) return;
-    viewBuses = {pictorial:null,schematic:null};
     if (ui.selWire) {
       state.wires = state.wires.filter(function (w) { return w.id !== ui.selWire; });
       ui.selWire = null;
@@ -1076,7 +1066,6 @@
       c.rot = ((Math.round(deg / step) * step) % 360 + 360) % 360;
       moved = true;
       state.viewPos[state.view][c.id] = { x: c.x, y: c.y, rot: c.rot };
-      viewBuses[state.view] = null;
       render();
     }
     function onUp(event) {
@@ -1179,7 +1168,6 @@
     state.autoLayout = true;
     state.viewPos = { pictorial: {}, schematic: {} };
     state.laidOut = { pictorial: false, schematic: false };
-    viewBuses = { pictorial: null, schematic: null };
     invalidate();
     // 示例让开关、滑片和两只电表都在首屏。
     var positions = [[410,427],[735,86],[410,75],[135,99],[135,295],[735,417]];
@@ -1196,7 +1184,6 @@
     state.components = []; state.wires = [];
     state.viewPos = { pictorial: {}, schematic: {} };
     state.laidOut = { pictorial: false, schematic: false };
-    viewBuses = { pictorial: null, schematic: null };
     ui.sel = null; ui.selWire = null;
     invalidate();
     commit('clear');
@@ -1442,7 +1429,6 @@
     $('#p-rot').onchange = function (e) {
       c.rot = +e.target.value;
       state.viewPos[state.view][c.id] = { x: c.x, y: c.y, rot: c.rot };
-      viewBuses[state.view] = null;
       invalidate(); commit('rot');
     };
     $('#p-del').onclick = deleteSelected;

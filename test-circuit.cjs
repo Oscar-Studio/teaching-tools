@@ -56,7 +56,7 @@ function laidOut(state, an, view) {
     }),
     wires: state.wires
   };
-  const routed = Layout.routeAll(st, { view, netInfo: an.netInfo, buses: (L && L.buses) || [] });
+  const routed = Layout.routeAll(st, { view, analysis: an });
   return { state: st, layout: L, routed };
 }
 
@@ -167,7 +167,7 @@ check('4 个电气节点', an1.netInfo.nets.length === 4, '实际 ' + an1.netInf
 check('识别出 2 个排布步骤', an1.steps.length === 2, JSON.stringify(an1.steps));
 check('步骤0为串联链（开关+电流表）', an1.steps[0] && an1.steps[0].kind === 'series' && an1.steps[0].items[0].comps.length === 2);
 check('步骤1为并联（灯泡+电压表）', an1.steps[1] && an1.steps[1].kind === 'parallel' && an1.steps[1].items.length === 2);
-check('电压表排在并联组最后一行', an1.steps[1] && an1.steps[1].items[1].comps.includes('c5'));
+check('拓扑步骤保留负载和电压表的顺序', an1.steps[1] && an1.steps[1].items[1].comps.includes('c5'));
 check('无错误告警', an1.issues.filter(i => i.level === 'error').length === 0, an1.issues.map(i => i.msg).join(' | '));
 
 const L1 = Layout.layoutSchematic(c1, an1);
@@ -423,7 +423,12 @@ const crossDemo = {
     { id: 'w1', a: { c: 'c', p: 'b' }, b: { c: 'd', p: 'b' } }
   ]
 };
-const rCross = Layout.routeAll(crossDemo, { view: 'schematic' });
+check('网格边界处可避开的交叉优先绕开', !crossNetCount(stSegs(crossDemo,Layout.routeAll(crossDemo,{view:'schematic'}))));
+// 四端朝向中心，绕到外侧要多走一千多像素，保留跨线测试。
+const farCross = mk({l:'bulb',r:'bulb',u:'bulb',d:'bulb',wires:[['l','b','r','a'],['u','b','d','a']]});
+const arms = [[-600,0,0],[600,0,0],[0,-600,90],[0,600,90]];
+farCross.components.forEach((c,i) => { [c.x,c.y,c.rot] = arms[i]; });
+const rCross = Layout.routeAll(farCross, { view: 'schematic' });
 check('异网无法避免的交叉画半圆拱桥（A 曲线）而非直连点', rCross.segments.some(s => s.d.indexOf(' A') >= 0));
 
 console.log('\n[用例9] 直流仿真');
@@ -539,6 +544,71 @@ for (const view of ['pictorial','schematic']) {
 }
 check('跨线拱桥正向、反向沿同一侧绕行', rCross.runs.some(r=>r.d.includes(' A') && r.reverse.includes(' A') && r.d!==r.reverse));
 
+
+console.log('\n[用例11] 双电表组混联和实物独立接线');
+const board = mk({
+  e:'battery',s:'switch',a:'ammeter',r:'resistor',v:'voltmeter',
+  q:'resistor',t:'voltmeter',z:'ammeter',p:'resistor',
+  props:{s:{closed:true},r:{ohms:5},q:{ohms:5},p:{ohms:5}},
+  wires:[
+    ['e','a','s','a'],['s','b','a','a'],['a','b','r','a'],['r','a','v','a'],['r','b','v','b'],
+    ['r','b','q','a'],['q','a','z','a'],['z','b','p','a'],['q','b','p','b'],
+    ['z','a','t','a'],['p','b','t','b'],['q','b','e','b']
+  ]
+});
+const boardBefore = JSON.stringify(board);
+const boardAn = top(board);
+check('不同轮次归约的同端点支路并为三行',boardAn.parallelCount === 2 &&
+  boardAn.steps.at(-1).items.length === 3);
+const diagram = checkRouting('[双电表组]',board,boardAn,'schematic');
+const pos = diagram.layout.positions;
+check('开关、干路电流表和两只电阻共线，电压表居中跨接在上方',
+  pos.s.y === pos.a.y && pos.a.y === pos.r.y && pos.r.y === pos.q.y &&
+  pos.v.x === pos.r.x && pos.v.y < pos.r.y && pos.z.y === pos.p.y &&
+  pos.t.x === (pos.z.x+pos.p.x)/2 && pos.t.y < pos.z.y && pos.z.y < pos.q.y);
+check('两组分支仅有六个汇流点，无跨线，底部回线在所有负载下方',
+  diagram.routed.junctions.length === 6 && !crossNetCount(stSegs(board,diagram.routed)) &&
+  diagram.routed.segments.some(s=>s.axis === 'H' && s.c > pos.e.y && s.a === pos.e.x && s.b > pos.p.x));
+function checkCables(name,st,routed) {
+  const segs = stSegs(st,routed);
+  check(name+' 每根导线从柱到柱单独绘制和选中，无中间接点',
+    !routed.junctions.length && routed.runs.length === st.wires.length &&
+    st.wires.every(w => routed.runs.some(r => r.wireIds.length === 1 && r.wireIds[0] === w.id)));
+  check(name+' 不合线、无交叉',!routed.runs.some(r => r.bridges.length) && !crossNetCount(segs) &&
+    segs.every((s,i) => segs.slice(i+1).every(t => s.id === t.id || !Layout.segOverlapLen(s.a,s.b,t.a,t.b))));
+}
+const real = checkRouting('[双电表组实物]',board,boardAn,'pictorial');
+checkCables('混联',board,real.routed);
+check('排布未改变原始接线和元件',JSON.stringify(board) === boardBefore);
+for (const view of ['pictorial','schematic']) {
+  const {state,routed} = laidOut(board,boardAn,view);
+  const values = simulate(state).readings;
+  check(view+' 两只电流表和两只电压表保留正确读数',near(values.a.i,.4) && near(values.z.i,.2) &&
+    near(values.v.v,2) && near(values.t.v,1));
+  const restored = Layout.routeAll(JSON.parse(JSON.stringify(state)),{view});
+  check(view+' 恢复存档后路径一致', JSON.stringify(restored.runs) === JSON.stringify(routed.runs));
+  checkFlows(board,view,'双电表组');
+}
+const star = mk({
+  e:'battery',l:'bulb',m:'bulb',n:'bulb',o:'bulb',p:'bulb',
+  wires:[...'lmnop'].flatMap(id => [['e','a',id,'a'],[id,'b','e','b']])
+});
+checkCables('同一电池接线柱引出五根线',star,laidOut(star,top(star),'pictorial').routed);
+const lowBoard = structuredClone(board);
+for (const c of lowBoard.components) if (Parts.get(c.part).category === 'meter') c.props.low = true;
+checkCables('小量程中柱引线',lowBoard,laidOut(lowBoard,top(lowBoard),'pictorial').routed);
+checkCables('电压表跨电源',par,laidOut(par,top(par),'pictorial').routed);
+const shifted = laidOut(daisy,top(daisy),'pictorial').state;
+shifted.components.find(c => c.id === 'l2').x += 36;
+checkCables('手动移动灯泡后',shifted,Layout.routeAll(shifted,{view:'pictorial'}));
+const nested = mk({
+  e:'battery',r:'resistor',l:'bulb',m:'bulb',v:'voltmeter',
+  wires:[['e','a','l','a'],['l','a','m','a'],['l','b','m','b'],['m','b','r','a'],
+    ['r','b','e','b'],['v','a','e','a'],['v','b','e','b']]
+});
+const outer = checkRouting('[电压表跨嵌套混联]',nested,top(nested),'schematic');
+check('嵌套汇流排分开，无绕行或额外分叉',outer.routed.junctions.length === 4 &&
+  !crossNetCount(stSegs(nested,outer.routed)));
 
 console.log(`\n──────── 通过 ${pass} · 失败 ${fail} ────────`);
 process.exit(fail ? 1 : 0);
