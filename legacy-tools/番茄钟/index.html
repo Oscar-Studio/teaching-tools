@@ -1,469 +1,216 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
-
-<head>
-    <meta charset="UTF-8">
-  <meta name="description" content="番茄钟 — 专注计时器，适合学习和工作">
-  <link rel="canonical" href="https://edu.oscarstudio.cn/%E7%95%AA%E8%8C%84%E9%92%9F/">
-  <meta property="og:type" content="website">
-  <meta property="og:site_name" content="Oscar Studio 教学工具">
-  <meta property="og:title" content="番茄钟 | Oscar Studio 教学工具">
-  <meta property="og:description" content="番茄钟 — 专注计时器，适合学习和工作">
-  <meta property="og:url" content="https://edu.oscarstudio.cn/%E7%95%AA%E8%8C%84%E9%92%9F/">
-  <meta property="og:image" content="https://edu.oscarstudio.cn/logo.png">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="description" content="番茄钟 — 专注计时器，适合学习和工作" />
+    <link rel="canonical" href="https://edu.oscarstudio.cn/%E7%95%AA%E8%8C%84%E9%92%9F/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Oscar Studio 教学工具" />
+    <meta property="og:title" content="番茄钟 | Oscar Studio 教学工具" />
+    <meta property="og:description" content="番茄钟 — 专注计时器，适合学习和工作" />
+    <meta property="og:url" content="https://edu.oscarstudio.cn/%E7%95%AA%E8%8C%84%E9%92%9F/" />
+    <meta property="og:image" content="https://edu.oscarstudio.cn/logo.png" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>番茄钟 | Oscar Studio 教学工具</title>
-    <link rel="stylesheet" href="../_shared/design-tokens.css">
+    <link rel="stylesheet" href="../_shared/design-tokens.css" />
     <script src="../_shared/tool-header.js"></script>
     <script src="../_shared/theme-tokens.js"></script>
-    <script defer src="https://analytics.oscarstudio.cn/script.js"
-        data-website-id="6a75f3bd-26d3-4d27-acbf-282f408254da"></script>
-    <style>
-        :root {
-            --warning-color: #f59e0b;
-            --danger-color: #e74c3c;
-        }
-
-        * {
-            box-sizing: border-box;
-            margin: 0;
-            padding: 0;
-            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-        }
-
-        body {
-            background-color: var(--light-color);
-            min-height: 100vh;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            padding: 20px;
-            color: var(--dark-color);
-        }
-
-        .container {
-            width: 100%;
-            max-width: 500px;
-            background-color: var(--card-bg);
-            border-radius: 20px;
-            padding: 40px;
-            border: var(--card-border);
-            box-shadow: var(--card-shadow);
-            text-align: center;
-        }
-
-        h1 {
-            color: var(--secondary-color);
-            margin-bottom: 10px;
-        }
-
-        .subtitle {
-            color: var(--text-secondary);
-            margin-bottom: 30px;
-        }
-
-        .timer-ring {
-            position: relative;
-            width: 280px;
-            height: 280px;
-            margin: 0 auto 30px;
-        }
-
-        .timer-ring svg {
-            transform: rotate(-90deg);
-            width: 100%;
-            height: 100%;
-        }
-
-        .timer-ring circle {
-            fill: none;
-            stroke-width: 8;
-        }
-
-        .timer-ring .bg {
-            stroke: var(--card-border);
-        }
-
-        .timer-ring .progress {
-            stroke: var(--secondary-color);
-            stroke-linecap: round;
-            transition: stroke-dashoffset 1s linear;
-        }
-
-        .timer-ring .progress.break {
-            stroke: var(--success-color);
-        }
-
-        .timer-ring.break-mode .progress {
-            stroke: var(--success-color);
-        }
-
-        .timer-text {
-            position: absolute;
-            top: 50%;
-            left: 50%;
-            transform: translate(-50%, -50%);
-            text-align: center;
-        }
-
-        .timer-time {
-            font-size: 3.5rem;
-            font-weight: bold;
-            font-family: 'Courier New', monospace;
-            color: var(--dark-color);
-        }
-
-        .timer-mode {
-            font-size: 1rem;
-            color: var(--text-secondary);
-            margin-top: 5px;
-        }
-
-        .pomodoro-count {
-            display: flex;
-            justify-content: center;
-            gap: 10px;
-            margin-bottom: 20px;
-        }
-
-        .pomodoro-dot {
-            width: 15px;
-            height: 15px;
-            border-radius: 50%;
-            background-color: var(--card-border);
-        }
-
-        .pomodoro-dot.completed {
-            background-color: var(--success-color);
-        }
-
-        .controls {
-            display: flex;
-            justify-content: center;
-            gap: 15px;
-            flex-wrap: wrap;
-        }
-
-        .btn {
-            padding: 12px 25px;
-            border: none;
-            border-radius: 8px;
-            font-size: 1rem;
-            cursor: pointer;
-            transition: all 0.3s ease;
-        }
-
-        .btn-start {
-            background-color: var(--success-color);
-            color: white;
-        }
-
-        .btn-start:hover {
-            background-color: #2ea043;
-        }
-
-        .btn-pause {
-            background-color: var(--warning-color);
-            color: white;
-        }
-
-        .btn-pause:hover {
-            background-color: #d97706;
-        }
-
-        .btn-reset {
-            background-color: var(--danger-color);
-            color: white;
-        }
-
-        .btn-reset:hover {
-            background-color: #c0392b;
-        }
-
-        .btn-skip {
-            background-color: var(--primary-color);
-            color: white;
-        }
-
-        .settings {
-            margin-top: 30px;
-            padding: 20px;
-            background: rgba(0, 0, 0, 0.3);
-            border-radius: 10px;
-        }
-
-        .settings h3 {
-            color: var(--text-secondary);
-            margin-bottom: 15px;
-            font-size: 1rem;
-        }
-
-        .setting-row {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            margin: 10px 0;
-        }
-
-        .setting-row label {
-            color: var(--text-secondary);
-        }
-
-        .setting-row input {
-            width: 70px;
-            padding: 8px;
-            border-radius: 6px;
-            border: 2px solid var(--card-border);
-            background: var(--light-color);
-            color: var(--dark-color);
-            text-align: center;
-        }
-
-        .sound-toggle {
-            display: flex;
-            justify-content: center;
-            align-items: center;
-            gap: 10px;
-            margin-top: 20px;
-        }
-
-        footer {
-            margin-top: 30px;
-            color: var(--text-secondary);
-            font-size: 0.9rem;
-        }
-    </style>
-<script charset="UTF-8" id="LA_COLLECT" src="//sdk.51.la/js-sdk-pro.min.js"></script>
-<script>LA.init({id:"3ObMo9NLgqBCvJ53",ck:"3ObMo9NLgqBCvJ53"})</script>
-</head>
-
-<body>
-    <div class="container">
-        <h1>🍅 番茄钟</h1>
-        <p class="subtitle">专注计时器</p>
-
-        <div class="pomodoro-count" id="pomodoroCount">
-            <div class="pomodoro-dot" id="dot0"></div>
-            <div class="pomodoro-dot" id="dot1"></div>
-            <div class="pomodoro-dot" id="dot2"></div>
-            <div class="pomodoro-dot" id="dot3"></div>
-        </div>
-
-        <div class="timer-ring" id="timerRing">
-            <svg>
-                <circle class="bg" cx="140" cy="140" r="130"></circle>
-                <circle class="progress" id="progress" cx="140" cy="140" r="130" 
-                    stroke-dasharray="816.81" stroke-dashoffset="0"></circle>
-            </svg>
-            <div class="timer-text">
-                <div class="timer-time" id="timerTime">25:00</div>
-                <div class="timer-mode" id="timerMode">专注时间</div>
-            </div>
-        </div>
-
-        <div class="controls">
-            <button class="btn btn-start" id="startBtn" onclick="startTimer()">开始</button>
-            <button class="btn btn-pause" id="pauseBtn" onclick="pauseTimer()" style="display:none">暂停</button>
-            <button class="btn btn-reset" onclick="resetTimer()">重置</button>
-            <button class="btn btn-skip" onclick="skipPhase()">跳过</button>
-        </div>
-
-        <div class="settings">
-            <h3>⚙️ 设置（分钟）</h3>
-            <div class="setting-row">
-                <label>专注时长:</label>
-                <input type="number" id="workTime" value="25" min="1" max="60" onchange="updateSettings()">
-            </div>
-            <div class="setting-row">
-                <label>短休息:</label>
-                <input type="number" id="shortBreak" value="5" min="1" max="30" onchange="updateSettings()">
-            </div>
-            <div class="setting-row">
-                <label>长休息:</label>
-                <input type="number" id="longBreak" value="15" min="1" max="60" onchange="updateSettings()">
-            </div>
-            <div class="sound-toggle">
-                <input type="checkbox" id="soundToggle" checked>
-                <label for="soundToggle">声音提示</label>
-            </div>
-        </div>
-    </div>
-
-    <footer>
-        <p>番茄钟 &copy; 2026 - Designed by Oscar</p>
-    </footer>
-
+    <script
+      defer
+      src="https://analytics.oscarstudio.cn/script.js"
+      data-website-id="6a75f3bd-26d3-4d27-acbf-282f408254da"
+    ></script>
+    <link rel="stylesheet" href="style.css" />
+    <script async charset="UTF-8" id="LA_COLLECT" src="//sdk.51.la/js-sdk-pro.min.js"></script>
     <script>
-        let workTime = 25;
-        let shortBreakTime = 5;
-        let longBreakTime = 15;
-        
-        let timeLeft = workTime * 60;
-        let timerInterval = null;
-        let isRunning = false;
-        let isBreak = false;
-        let pomodoroCount = 0;
-
-        const circumference = 2 * Math.PI * 130; // r=130
-
-        const timerTime = document.getElementById('timerTime');
-        const timerMode = document.getElementById('timerMode');
-        const progress = document.getElementById('progress');
-        const startBtn = document.getElementById('startBtn');
-        const pauseBtn = document.getElementById('pauseBtn');
-        const timerRing = document.getElementById('timerRing');
-
-        function updateDisplay() {
-            const minutes = Math.floor(timeLeft / 60);
-            const seconds = timeLeft % 60;
-            timerTime.textContent = `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
-            
-            // 更新进度条
-            const totalTime = isBreak ? (pomodoroCount % 4 === 3 ? longBreakTime : shortBreakTime) * 60 : workTime * 60;
-            const progressValue = (totalTime - timeLeft) / totalTime;
-            progress.style.strokeDashoffset = circumference * progressValue;
-        }
-
-        function updateSettings() {
-            workTime = parseInt(document.getElementById('workTime').value) || 25;
-            shortBreakTime = parseInt(document.getElementById('shortBreak').value) || 5;
-            longBreakTime = parseInt(document.getElementById('longBreak').value) || 15;
-            
-            if (!isRunning) {
-                timeLeft = workTime * 60;
-                updateDisplay();
-            }
-        }
-
-        function startTimer() {
-            if (isRunning) return;
-            
-            isRunning = true;
-            startBtn.style.display = 'none';
-            pauseBtn.style.display = 'inline-block';
-            
-            timerInterval = setInterval(() => {
-                timeLeft--;
-                updateDisplay();
-                
-                if (timeLeft <= 0) {
-                    timerFinished();
-                }
-            }, 1000);
-        }
-
-        function pauseTimer() {
-            if (!isRunning) return;
-            
-            isRunning = false;
-            clearInterval(timerInterval);
-            startBtn.style.display = 'inline-block';
-            pauseBtn.style.display = 'none';
-        }
-
-        function resetTimer() {
-            pauseTimer();
-            isBreak = false;
-            timeLeft = workTime * 60;
-            timerMode.textContent = '专注时间';
-            timerRing.classList.remove('break-mode');
-            updateDisplay();
-        }
-
-        function timerFinished() {
-            pauseTimer();
-            
-            // 播放声音
-            if (document.getElementById('soundToggle').checked) {
-                playBeep();
-            }
-            
-            if (!isBreak) {
-                // 专注完成
-                pomodoroCount++;
-                updatePomodoroDots();
-                
-                if (pomodoroCount % 4 === 0) {
-                    timeLeft = longBreakTime * 60;
-                    timerMode.textContent = '长休息';
-                } else {
-                    timeLeft = shortBreakTime * 60;
-                    timerMode.textContent = '短休息';
-                }
-                isBreak = true;
-                timerRing.classList.add('break-mode');
-            } else {
-                // 休息完成
-                timeLeft = workTime * 60;
-                timerMode.textContent = '专注时间';
-                isBreak = false;
-                timerRing.classList.remove('break-mode');
-            }
-            
-            updateDisplay();
-            
-            // 自动开始下一个阶段
-            setTimeout(() => {
-                startTimer();
-            }, 1000);
-        }
-
-        function skipPhase() {
-            timerFinished();
-        }
-
-        function updatePomodoroDots() {
-            for (let i = 0; i < 4; i++) {
-                const dot = document.getElementById(`dot${i}`);
-                if (i < pomodoroCount % 4) {
-                    dot.classList.add('completed');
-                } else {
-                    dot.classList.remove('completed');
-                }
-            }
-        }
-
-        function playBeep() {
-            try {
-                const audioContext = new (window.AudioContext || window.webkitAudioContext)();
-                
-                for (let i = 0; i < 3; i++) {
-                    setTimeout(() => {
-                        const oscillator = audioContext.createOscillator();
-                        const gainNode = audioContext.createGain();
-                        
-                        oscillator.connect(gainNode);
-                        gainNode.connect(audioContext.destination);
-                        
-                        oscillator.frequency.value = isBreak ? 600 : 800;
-                        oscillator.type = 'sine';
-                        
-                        gainNode.gain.setValueAtTime(0.3, audioContext.currentTime);
-                        gainNode.gain.exponentialRampToValueAtTime(0.01, audioContext.currentTime + 0.3);
-                        
-                        oscillator.start(audioContext.currentTime);
-                        oscillator.stop(audioContext.currentTime + 0.3);
-                    }, i * 300);
-                }
-            } catch (e) {}
-        }
-
-        // 键盘快捷键
-        document.addEventListener('keydown', (e) => {
-            if (e.code === 'Space') {
-                e.preventDefault();
-                if (isRunning) pauseTimer();
-                else startTimer();
-            } else if (e.code === 'KeyR') {
-                resetTimer();
-            } else if (e.code === 'KeyS') {
-                skipPhase();
-            }
-        });
-
-        updateDisplay();
+      document.addEventListener(
+        'DOMContentLoaded',
+        () => window.LA && LA.init({ id: '3ObMo9NLgqBCvJ53', ck: '3ObMo9NLgqBCvJ53' }),
+      );
     </script>
-</body>
-
+  </head>
+  <body>
+    <svg width="0" height="0" style="display: none" aria-hidden="true">
+      <symbol id="tomato" viewBox="0 0 40 40">
+        <path fill="#ef5942" d="M20 10C-3 3-4 37 20 37S43 3 20 10" />
+        <path
+          fill="#45805a"
+          d="M19 9Q16 5 10 6L15 10 7 13 17 13 14 18 21 13 29 16 26 11 33 10Q28 7 22 9L25 3 22 2Z"
+        />
+        <path fill="none" stroke="#ffb79d" stroke-width="3" stroke-linecap="round" d="M10 18q-2 2-2 5" />
+      </symbol>
+      <path
+        id="gear"
+        d="M4 7h4m4 0h8M4 17h8m4 0h4M12 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0M16 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0"
+      />
+      <path id="play" fill="currentColor" d="M6 4Q6 2 8 3L21 11Q22 12 21 13L8 21Q6 22 6 20Z" />
+      <path id="pause" stroke-width="5" d="M7 5v14M17 5v14" />
+    </svg>
+    <main>
+      <header>
+        <h1>
+          <svg><use href="#tomato" /></svg>番茄钟
+        </h1>
+        <div id="userButtonContainer"></div>
+        <button id="sound" aria-label="声音提示">
+          <svg viewBox="0 0 24 24">
+            <path d="M3 9h4l6-5v16l-6-5H3Z" />
+            <path id="waves" d="M16 9q3 3 0 6m3-9q5 6 0 12" />
+          </svg>
+        </button>
+        <button id="settings">
+          <svg viewBox="0 0 24 24"><use href="#gear" /></svg>设置
+        </button>
+      </header>
+      <div class="strip"><button id="sync">本机记录</button><button id="history">专注历史 ↗</button></div>
+      <div class="layout">
+        <section id="clock">
+          <div class="modes" role="group" aria-label="计时模式">
+            <button>专注</button><button>短休息</button><button>长休息</button>
+          </div>
+          <div class="dial">
+            <svg viewBox="0 0 320 320" aria-hidden="true">
+              <circle cx="160" cy="160" r="151" stroke="currentColor" opacity=".13" stroke-width="9" />
+              <circle
+                id="arc"
+                cx="160"
+                cy="160"
+                r="151"
+                stroke="var(--accent)"
+                stroke-width="9"
+                pathLength="1"
+                stroke-dasharray="1"
+                transform="rotate(-90 160 160)"
+              />
+              <circle
+                cx="160"
+                cy="160"
+                r="135"
+                stroke="currentColor"
+                opacity=".34"
+                stroke-width="6"
+                pathLength="60"
+                stroke-dasharray=".09 .91"
+              />
+              <circle
+                id="knob"
+                cx="160"
+                cy="9"
+                r="7"
+                fill="var(--accent)"
+                stroke="white"
+                stroke-width="3"
+              />
+            </svg>
+            <span id="round"></span>
+            <strong id="time" role="timer">25:00</strong>
+            <span id="status" role="status"></span>
+          </div>
+          <div id="current"></div>
+          <div class="controls">
+            <button id="finish" hidden>结束专注</button>
+            <button id="reset" title="重置本阶段 (R)" aria-label="重置本阶段">
+              <svg viewBox="0 0 24 24"><path d="M4 10a8.3 8.3 0 1 1 1 7M4 4v6h6" /></svg>
+            </button>
+            <button id="start" title="开始或暂停 (空格)">
+              <svg viewBox="0 0 24 24"><use href="#play" /></svg><span></span>
+            </button>
+            <button id="skip" title="跳过本阶段 (S)" aria-label="跳过本阶段">
+              <svg viewBox="0 0 24 24">
+                <use href="#play" transform="translate(-1 2) scale(.8)" />
+                <path d="M20 5v14" stroke-width="3" />
+              </svg>
+            </button>
+          </div>
+        </section>
+        <aside>
+          <section>
+            <h2>
+              <svg viewBox="0 0 24 24"><path stroke-width="3" d="M5 19v-6m7 6V5m7 14V9" /></svg
+              >今日专注<button id="goal" title="修改每日目标"></button>
+            </h2>
+            <div class="stats">
+              <div>
+                完成番茄
+                <p><b id="count"></b> 个</p>
+              </div>
+              <div>
+                专注时长
+                <p><b id="minutes"></b> 分钟</p>
+              </div>
+            </div>
+            <div id="meter"></div>
+            <div id="carry"></div>
+          </section>
+          <section class="tasks">
+            <h2>
+              <svg viewBox="0 0 24 24"><path d="m3 6 2 2 4-5M12 6h9M3 16l2 2 4-5m3 3h9" /></svg
+              >任务清单<small id="summary"></small>
+            </h2>
+            <form id="add">
+              <input
+                id="task"
+                maxlength="80"
+                required
+                placeholder="添加一个待办任务"
+                aria-label="新任务"
+              /><button aria-label="添加任务">+</button>
+            </form>
+            <div id="hint" hidden>
+              已达到预计时长<button id="complete">标记完成</button><button id="extend">追加时间</button>
+            </div>
+            <ul id="list"></ul>
+            <div id="empty">
+              <svg viewBox="0 0 100 78" aria-hidden="true">
+                <g transform="rotate(-10 49 41)" stroke-width="2.5">
+                  <rect
+                    x="26"
+                    y="14"
+                    width="47"
+                    height="57"
+                    rx="7"
+                    fill="var(--soft)"
+                    stroke="currentColor"
+                  />
+                  <path d="M37 9v11M50 9v11M63 9v11M37 33h23M37 43h15M37 53h9" stroke="currentColor" />
+                  <path d="M54 60l3-11 26-24q6-3 8 6L64 56Z" stroke="var(--accent)" fill="var(--accent)" />
+                </g>
+                <path d="M9 24h9m-4-5v10m65 29h9m-4-5v10" stroke="var(--accent)" stroke-width="2" />
+              </svg>
+              添加任务，选中后开始专注
+            </div>
+          </section>
+        </aside>
+      </div>
+      <button id="discard" hidden>放弃本次记录</button>
+      <footer><kbd>空格</kbd> 开始 / 暂停 <kbd>R</kbd> 重置 <kbd>S</kbd> 跳过</footer>
+    </main>
+    <dialog id="dialog" aria-labelledby="heading">
+      <form id="preferences">
+        <h2 id="heading">番茄钟设置<button type="button" id="close" aria-label="关闭">×</button></h2>
+        <label>专注（分钟）<input type="number" min="1" max="120" required /></label>
+        <label>短休息（分钟）<input type="number" min="1" max="30" required /></label>
+        <label>长休息（分钟）<input type="number" min="1" max="60" required /></label>
+        <label>每隔几轮长休息<input type="number" min="2" max="10" required /></label>
+        <label>每日目标（个）<input type="number" min="1" max="30" required /></label>
+        <label>结束专注后自动休息<input type="checkbox" /></label>
+        <label>自动开始专注<input type="checkbox" /></label>
+        <p>已开始的倒计时会保留，重置后可应用新时长。</p>
+        <button id="save">保存设置</button>
+      </form>
+    </dialog>
+    <dialog id="records">
+      <h2>专注历史<button id="dismiss" aria-label="关闭">×</button></h2>
+      <div id="entries"></div>
+    </dialog>
+    <dialog id="importer">
+      <h2>导入本地记录</h2>
+      <p>勾选要添加到当前账号的任务和记录。未选内容留在本机。</p>
+      <div id="choices"></div>
+      <div class="line"><button id="keep">保留在本机</button><button id="import">导入所选</button></div>
+    </dialog>
+    <div id="toast" role="status"></div>
+    <script async src="https://api.oscarstudio.cn/user-button.js"></script>
+    <script type="module" src="timer.js"></script>
+  </body>
 </html>
